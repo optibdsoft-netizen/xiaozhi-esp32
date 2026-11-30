@@ -40,11 +40,13 @@ jobs:
           #pragma once
           #include "display/lcd_display.h"
           #include <cstring>
+          #include <cstdlib>
+          #include <ctime>
 
-          // Full-screen OPTI face: two big eyes (and a smile when happy) drawn over the normal UI.
+          // Full-screen OPTI face: two big eyes that blink, look around, a mouth that talks,
+          // colours for listening / speaking, moods from the AI, and a small 12-hour clock.
           class OptiEyesDisplay : public SpiLcdDisplay {
           public:
-              using SpiLcdDisplay::SpiLcdDisplay;
 
               void SetupUI() override {
                   SpiLcdDisplay::SetupUI();
@@ -59,8 +61,16 @@ jobs:
                       eye_[i] = MakePart();
                   }
                   mouth_ = MakePart();
+                  clock_ = lv_label_create(face_);
+                  lv_obj_set_style_text_color(clock_, lv_color_hex(0x5A6B7A), 0);
+                  lv_label_set_text(clock_, "");
+                  lv_obj_align(clock_, LV_ALIGN_BOTTOM_MID, 0, -22);
                   Apply();
                   lv_timer_create(BlinkCb, 4000, this);
+                  lv_timer_create(GlanceCb, 2600, this);
+                  lv_timer_create(TalkCb, 130, this);
+                  lv_timer_create(ClockCb, 10000, this);
+                  ClockCb(nullptr);
               }
 
               bool SetEmotion(const char* emotion) override {
@@ -86,9 +96,13 @@ jobs:
                   bool setup = Has(status, "Wi-Fi") || Has(status, "WiFi") || Has(status, "onfig") || Has(status, "ctivat");
                   if (setup) lv_obj_add_flag(face_, LV_OBJ_FLAG_HIDDEN);
                   else lv_obj_remove_flag(face_, LV_OBJ_FLAG_HIDDEN);
-                  if (Has(status, "isten")) color_ = 0x4DFFA6;
-                  else if (Has(status, "peak")) color_ = 0x2EE6FF;
+                  listening_ = Has(status, "isten");
+                  speaking_ = Has(status, "peak");
+                  if (listening_) color_ = 0x4DFFA6;
+                  else if (speaking_) color_ = 0x2EE6FF;
                   else color_ = 0xE6F4FF;
+                  if (listening_ || speaking_) { gx_ = 0; gy_ = 0; }
+                  if (!speaking_) talk_ = 0;
                   Apply();
               }
 
@@ -96,8 +110,12 @@ jobs:
               lv_obj_t* face_ = nullptr;
               lv_obj_t* eye_[2] = {nullptr, nullptr};
               lv_obj_t* mouth_ = nullptr;
+              lv_obj_t* clock_ = nullptr;
               int shape_ = 0;
               uint32_t color_ = 0xE6F4FF;
+              bool listening_ = false;
+              bool speaking_ = false;
+              int gx_ = 0, gy_ = 0, talk_ = 0;
 
               static bool Has(const char* a, const char* b) { return strstr(a, b) != nullptr; }
 
@@ -112,38 +130,54 @@ jobs:
               // call with the display locked (or from an LVGL timer)
               void Apply() {
                   if (!face_) return;
-                  int w = 58, h = 84, r = 29, dx = 50, dy = -8, lh = 0, rh = 0;
+                  int w = 58, h = 84, r = 29, dx = 50, dy = -14, lh = 0;
                   uint32_t c = color_;
                   bool smile = false;
                   switch (shape_) {
-                      case 1: w = 64; h = 34; r = 17; dy = -14; smile = true; break;
-                      case 2: h = 52; dy = 8; c = 0x5B8CFF; break;
-                      case 3: h = 46; dy = -2; c = 0xFF5050; break;
+                      case 1: w = 64; h = 34; r = 17; dy = -20; smile = true; break;
+                      case 2: h = 52; dy = 2; c = 0x5B8CFF; break;
+                      case 3: h = 46; dy = -8; c = 0xFF5050; break;
                       case 4: w = 72; h = 72; r = 36; break;
-                      case 5: dy = -30; lh = 64; break;
+                      case 5: dy = -34; lh = 64; break;
                       case 6: h = 10; r = 5; break;
                       default: break;
                   }
+                  if (listening_ && shape_ == 0) { w = 64; h = 92; r = 32; }
                   for (int i = 0; i < 2; i++) {
-                      int eh = (i == 0 && lh) ? lh : ((i == 1 && rh) ? rh : h);
+                      int eh = (i == 0 && lh) ? lh : h;
                       lv_obj_set_size(eye_[i], w, eh);
                       lv_obj_set_style_radius(eye_[i], r, 0);
                       lv_obj_set_style_bg_color(eye_[i], lv_color_hex(c), 0);
-                      lv_obj_align(eye_[i], LV_ALIGN_CENTER, i == 0 ? -dx : dx, dy);
+                      lv_obj_align(eye_[i], LV_ALIGN_CENTER, (i == 0 ? -dx : dx) + gx_, dy + gy_);
                   }
-                  if (smile) {
+                  if (speaking_) {
+                      int mh = (talk_ % 3 == 0) ? 8 : ((talk_ % 3 == 1) ? 22 : 14);
+                      lv_obj_set_size(mouth_, 48, mh);
+                      lv_obj_set_style_radius(mouth_, mh / 2, 0);
+                      lv_obj_set_style_bg_color(mouth_, lv_color_hex(c), 0);
+                      lv_obj_align(mouth_, LV_ALIGN_CENTER, 0, 62);
+                      lv_obj_remove_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
+                  } else if (smile) {
                       lv_obj_set_size(mouth_, 76, 14);
                       lv_obj_set_style_radius(mouth_, 7, 0);
                       lv_obj_set_style_bg_color(mouth_, lv_color_hex(c), 0);
-                      lv_obj_align(mouth_, LV_ALIGN_CENTER, 0, 58);
+                      lv_obj_align(mouth_, LV_ALIGN_CENTER, 0, 52);
                       lv_obj_remove_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
                   } else {
                       lv_obj_add_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
                   }
+                  if (clock_) {
+                      if (listening_ || speaking_) lv_obj_add_flag(clock_, LV_OBJ_FLAG_HIDDEN);
+                      else lv_obj_remove_flag(clock_, LV_OBJ_FLAG_HIDDEN);
+                  }
+              }
+
+              static OptiEyesDisplay* Self(lv_timer_t* t) {
+                  return static_cast<OptiEyesDisplay*>(lv_timer_get_user_data(t));
               }
 
               static void BlinkCb(lv_timer_t* t) {
-                  auto* self = static_cast<OptiEyesDisplay*>(lv_timer_get_user_data(t));
+                  auto* self = Self(t);
                   if (!self || !self->face_ || self->shape_ == 6) return;
                   for (int i = 0; i < 2; i++) lv_obj_set_height(self->eye_[i], 8);
                   lv_timer_t* open = lv_timer_create(OpenCb, 140, self);
@@ -151,9 +185,51 @@ jobs:
               }
 
               static void OpenCb(lv_timer_t* t) {
-                  auto* self = static_cast<OptiEyesDisplay*>(lv_timer_get_user_data(t));
+                  auto* self = Self(t);
                   if (self) self->Apply();
               }
+
+              // when idle, the eyes look around a little
+              static void GlanceCb(lv_timer_t* t) {
+                  auto* self = Self(t);
+                  if (!self || self->listening_ || self->speaking_ || self->shape_ != 0) return;
+                  int k = rand() % 5;
+                  const int xs[5] = {0, -14, 14, 0, 0};
+                  const int ys[5] = {0, 0, 0, -10, 6};
+                  self->gx_ = xs[k];
+                  self->gy_ = ys[k];
+                  self->Apply();
+              }
+
+              // while speaking, the mouth moves
+              static void TalkCb(lv_timer_t* t) {
+                  auto* self = Self(t);
+                  if (!self || !self->speaking_) return;
+                  self->talk_++;
+                  self->Apply();
+              }
+
+              void UpdateClock() {
+                  if (!clock_) return;
+                  time_t now = time(nullptr);
+                  struct tm tm_now;
+                  localtime_r(&now, &tm_now);
+                  if (tm_now.tm_year < 2024 - 1900) { lv_label_set_text(clock_, ""); return; }
+                  char buf[16];
+                  strftime(buf, sizeof(buf), "%I:%M %p", &tm_now);
+                  lv_label_set_text(clock_, buf);
+              }
+
+              static void ClockCb(lv_timer_t* t) {
+                  (void)t;
+                  if (instance_) instance_->UpdateClock();
+              }
+
+          public:
+              static inline OptiEyesDisplay* instance_ = nullptr;
+              OptiEyesDisplay(esp_lcd_panel_io_handle_t io, esp_lcd_panel_handle_t panel, int w, int h,
+                              int ox, int oy, bool mx, bool my, bool swap)
+                  : SpiLcdDisplay(io, panel, w, h, ox, oy, mx, my, swap) { instance_ = this; }
           };
           EOF
           c=$d/compact_wifi_board_lcd.cc
@@ -192,6 +268,28 @@ jobs:
           python scripts/build.py bread-compact-wifi-lcd --name bread-compact-wifi-lcd
           grep -E "CONFIG_LCD_GC9A01_240X240|CONFIG_LCD_ST7789_240X320|CONFIG_OTA_URL|CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG|CONFIG_ESP_CONSOLE_UART_DEFAULT" sdkconfig || true
           grep -q "CONFIG_LCD_GC9A01_240X240=y" sdkconfig
+          ls -la build/merged-binary.bin
+
+      - name: Wake word "Hi OPTI" (English MultiNet custom word) and rebuild
+        shell: bash
+        run: |
+          source "$IDF_PATH/export.sh"
+          sed -i 's/^CONFIG_USE_AFE_WAKE_WORD=y/# CONFIG_USE_AFE_WAKE_WORD is not set/' sdkconfig
+          sed -i 's/^CONFIG_WAKE_WORD_DISABLED=y/# CONFIG_WAKE_WORD_DISABLED is not set/' sdkconfig
+          sed -i '/^CONFIG_USE_CUSTOM_WAKE_WORD/d;/^# CONFIG_USE_CUSTOM_WAKE_WORD is not set/d;/^CONFIG_CUSTOM_WAKE_WORD/d;/^CONFIG_SR_MN_EN_/d;/^# CONFIG_SR_MN_EN_/d' sdkconfig
+          cat >> sdkconfig <<'EOF'
+          CONFIG_USE_CUSTOM_WAKE_WORD=y
+          CONFIG_CUSTOM_WAKE_WORD="hi opti"
+          CONFIG_CUSTOM_WAKE_WORD_DISPLAY="Hi OPTI"
+          CONFIG_CUSTOM_WAKE_WORD_THRESHOLD=15
+          CONFIG_SR_MN_EN_MULTINET7_QUANT=y
+          EOF
+          idf.py build
+          grep -E "WAKE_WORD|SR_MN_EN|SR_MN_CN|SR_WN_" sdkconfig | grep -v "^#" || true
+          grep -q "^CONFIG_USE_CUSTOM_WAKE_WORD=y" sdkconfig
+          grep -q "^CONFIG_SR_MN_EN_MULTINET7_QUANT=y" sdkconfig
+          rm -f build/merged-binary.bin
+          idf.py merge-bin
           ls -la build/merged-binary.bin
 
       - uses: actions/upload-artifact@v4
