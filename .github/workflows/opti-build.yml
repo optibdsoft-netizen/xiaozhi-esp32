@@ -42,7 +42,6 @@ jobs:
           #pragma once
           #include "display/lcd_display.h"
           #include "application.h"
-          #include "assets/lang_config.h"
           #include "opti_notify.h"
           #include <cstring>
           #include <cstdlib>
@@ -112,8 +111,8 @@ jobs:
                       if (s != 0) Wake();
                       Apply();
                   }
-                  // a real little robot laugh instead of reading out "ha ha ha"
-                  if (giggle) Application::GetInstance().GetAudioService().PlaySound(Lang::Sounds::OGG_GIGGLE);
+                  // laugh sound: off until a real recorded laugh is added (main/assets/common/giggle.ogg)
+                  (void)giggle;
                   return true;
               }
 
@@ -478,12 +477,6 @@ jobs:
           grep -q "new OptiEyesDisplay(" $c
           sed -i 's/strftime(time_str, sizeof(time_str), "%H:%M", tm_now);/strftime(time_str, sizeof(time_str), "%I:%M %p", tm_now);/' main/display/lvgl_display/lvgl_display.cc
           grep -n "strftime(time_str" main/display/lvgl_display/lvgl_display.cc
-
-      - name: OPTI laugh sound (main/assets/common/giggle.ogg -> Lang::Sounds::OGG_GIGGLE)
-        shell: bash
-        run: |
-          echo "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" | base64 -d > main/assets/common/giggle.ogg
-          ls -la main/assets/common/giggle.ogg
 
       - name: Wake word starts clean every time (fixes "Hi OPTI" not heard after a long idle)
         shell: bash
