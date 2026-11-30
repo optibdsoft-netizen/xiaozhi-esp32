@@ -43,8 +43,8 @@ jobs:
           #include <cstdlib>
           #include <ctime>
 
-          // Full-screen OPTI face: two big eyes that blink, look around, a mouth that talks,
-          // colours for listening / speaking, moods from the AI, and a small 12-hour clock.
+          // Full-screen OPTI face: two big eyes that open at start, blink, look around, a mouth that talks,
+          // colours for listening / speaking, 11 moods from the AI, sleep after 5 idle minutes, a 12-hour clock.
           class OptiEyesDisplay : public SpiLcdDisplay {
           public:
 
@@ -58,6 +58,7 @@ jobs:
                   lv_obj_set_style_bg_opa(face_, LV_OPA_COVER, 0);
                   lv_obj_remove_flag(face_, LV_OBJ_FLAG_SCROLLABLE);
                   for (int i = 0; i < 2; i++) {
+                      blush_[i] = MakePart();
                       eye_[i] = MakePart();
                   }
                   mouth_ = MakePart();
@@ -65,25 +66,36 @@ jobs:
                   lv_obj_set_style_text_color(clock_, lv_color_hex(0x5A6B7A), 0);
                   lv_label_set_text(clock_, "");
                   lv_obj_align(clock_, LV_ALIGN_BOTTOM_MID, 0, -22);
+                  mark_ = lv_label_create(face_);
+                  lv_label_set_text(mark_, "");
+                  open_ = 0;
                   Apply();
+                  lv_timer_create(OpeningCb, 60, this);
                   lv_timer_create(BlinkCb, 4000, this);
                   lv_timer_create(GlanceCb, 2600, this);
                   lv_timer_create(TalkCb, 130, this);
                   lv_timer_create(ClockCb, 10000, this);
+                  lv_timer_create(IdleCb, 1000, this);
                   ClockCb(nullptr);
               }
 
               bool SetEmotion(const char* emotion) override {
                   if (!emotion) return true;
                   int s = 0;
-                  if (Has(emotion, "happy") || Has(emotion, "laugh") || Has(emotion, "funny") || Has(emotion, "lov") || Has(emotion, "wink") || Has(emotion, "cool") || Has(emotion, "kiss")) s = 1;
+                  if (Has(emotion, "lov") || Has(emotion, "kiss")) s = 7;
+                  else if (Has(emotion, "laugh") || Has(emotion, "funny") || Has(emotion, "silly")) s = 8;
+                  else if (Has(emotion, "wink")) s = 9;
+                  else if (Has(emotion, "confus") || Has(emotion, "embarrass")) s = 10;
+                  else if (Has(emotion, "cool") || Has(emotion, "confident")) s = 11;
+                  else if (Has(emotion, "happy") || Has(emotion, "relax") || Has(emotion, "delicious")) s = 1;
                   else if (Has(emotion, "sad") || Has(emotion, "cry")) s = 2;
                   else if (Has(emotion, "angry")) s = 3;
                   else if (Has(emotion, "surpris") || Has(emotion, "shock")) s = 4;
-                  else if (Has(emotion, "think") || Has(emotion, "confus")) s = 5;
+                  else if (Has(emotion, "think")) s = 5;
                   else if (Has(emotion, "sleep")) s = 6;
-                  shape_ = s;
                   DisplayLockGuard lock(this);
+                  shape_ = s;
+                  if (s != 0) Wake();
                   Apply();
                   return true;
               }
@@ -98,10 +110,7 @@ jobs:
                   else lv_obj_remove_flag(face_, LV_OBJ_FLAG_HIDDEN);
                   listening_ = Has(status, "isten");
                   speaking_ = Has(status, "peak");
-                  if (listening_) color_ = 0x4DFFA6;
-                  else if (speaking_) color_ = 0x2EE6FF;
-                  else color_ = 0xE6F4FF;
-                  if (listening_ || speaking_) { gx_ = 0; gy_ = 0; }
+                  if (listening_ || speaking_) { Wake(); gx_ = 0; gy_ = 0; }
                   if (!speaking_) talk_ = 0;
                   Apply();
               }
@@ -109,15 +118,24 @@ jobs:
           private:
               lv_obj_t* face_ = nullptr;
               lv_obj_t* eye_[2] = {nullptr, nullptr};
+              lv_obj_t* blush_[2] = {nullptr, nullptr};
               lv_obj_t* mouth_ = nullptr;
               lv_obj_t* clock_ = nullptr;
+              lv_obj_t* mark_ = nullptr;
               int shape_ = 0;
-              uint32_t color_ = 0xE6F4FF;
               bool listening_ = false;
               bool speaking_ = false;
+              bool asleep_ = false;
+              int idle_ = 0;
+              int open_ = 100;
               int gx_ = 0, gy_ = 0, talk_ = 0;
 
               static bool Has(const char* a, const char* b) { return strstr(a, b) != nullptr; }
+
+              void Wake() {
+                  idle_ = 0;
+                  if (asleep_) { asleep_ = false; open_ = 0; }
+              }
 
               lv_obj_t* MakePart() {
                   lv_obj_t* o = lv_obj_create(face_);
@@ -127,45 +145,73 @@ jobs:
                   return o;
               }
 
+              void Mouth(int w, int h, uint32_t c, int y) {
+                  lv_obj_set_size(mouth_, w, h);
+                  lv_obj_set_style_radius(mouth_, h / 2, 0);
+                  lv_obj_set_style_bg_color(mouth_, lv_color_hex(c), 0);
+                  lv_obj_align(mouth_, LV_ALIGN_CENTER, 0, y);
+                  lv_obj_remove_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
+              }
+
+              void Mark(const char* text, uint32_t c, int x, int y) {
+                  lv_label_set_text(mark_, text);
+                  lv_obj_set_style_text_color(mark_, lv_color_hex(c), 0);
+                  lv_obj_align(mark_, LV_ALIGN_CENTER, x, y);
+                  lv_obj_remove_flag(mark_, LV_OBJ_FLAG_HIDDEN);
+              }
+
               // call with the display locked (or from an LVGL timer)
               void Apply() {
                   if (!face_) return;
-                  int w = 58, h = 84, r = 29, dx = 50, dy = -14, lh = 0;
-                  uint32_t c = color_;
-                  bool smile = false;
-                  switch (shape_) {
-                      case 1: w = 64; h = 34; r = 17; dy = -20; smile = true; break;
+                  int shape = asleep_ ? 6 : shape_;
+                  int w = 58, h = 84, r = 29, dx = 50, dy = -14;
+                  int h0 = -1, h1 = -1;   // one eye different (wink / confused / thinking)
+                  uint32_t c = listening_ ? 0x4DFFA6 : (speaking_ ? 0x2EE6FF : 0xE6F4FF);
+                  int mouth = 0;          // 0 none, 1 smile, 2 open laugh
+                  bool blush = false;
+                  switch (shape) {
+                      case 1: w = 64; h = 34; r = 17; dy = -20; mouth = 1; break;
                       case 2: h = 52; dy = 2; c = 0x5B8CFF; break;
                       case 3: h = 46; dy = -8; c = 0xFF5050; break;
                       case 4: w = 72; h = 72; r = 36; break;
-                      case 5: dy = -34; lh = 64; break;
+                      case 5: dy = -34; h0 = 64; break;
                       case 6: h = 10; r = 5; break;
+                      case 7: w = 66; h = 66; r = 33; c = 0xFF6FAE; mouth = 1; blush = true; break;
+                      case 8: w = 66; h = 14; r = 7; dy = -24; mouth = 2; break;
+                      case 9: h1 = 8; mouth = 1; break;
+                      case 10: h0 = 92; h1 = 50; break;
+                      case 11: w = 70; h = 30; r = 8; dy = -18; c = 0xFFC83D; mouth = 1; break;
                       default: break;
                   }
-                  if (listening_ && shape_ == 0) { w = 64; h = 92; r = 32; }
+                  if (listening_ && shape == 0) { w = 64; h = 92; r = 32; }
                   for (int i = 0; i < 2; i++) {
-                      int eh = (i == 0 && lh) ? lh : h;
+                      int eh = (i == 0 && h0 > 0) ? h0 : ((i == 1 && h1 > 0) ? h1 : h);
+                      eh = eh * open_ / 100;
+                      if (eh < 6) eh = 6;
                       lv_obj_set_size(eye_[i], w, eh);
-                      lv_obj_set_style_radius(eye_[i], r, 0);
+                      lv_obj_set_style_radius(eye_[i], eh < 2 * r ? eh / 2 : r, 0);
                       lv_obj_set_style_bg_color(eye_[i], lv_color_hex(c), 0);
                       lv_obj_align(eye_[i], LV_ALIGN_CENTER, (i == 0 ? -dx : dx) + gx_, dy + gy_);
+                      if (blush) {
+                          lv_obj_set_size(blush_[i], 34, 14);
+                          lv_obj_set_style_radius(blush_[i], 7, 0);
+                          lv_obj_set_style_bg_color(blush_[i], lv_color_hex(0x8A2D55), 0);
+                          lv_obj_align(blush_[i], LV_ALIGN_CENTER, (i == 0 ? -dx - 10 : dx + 10), 40);
+                          lv_obj_remove_flag(blush_[i], LV_OBJ_FLAG_HIDDEN);
+                      } else {
+                          lv_obj_add_flag(blush_[i], LV_OBJ_FLAG_HIDDEN);
+                      }
                   }
-                  if (speaking_) {
-                      int mh = (talk_ % 3 == 0) ? 8 : ((talk_ % 3 == 1) ? 22 : 14);
-                      lv_obj_set_size(mouth_, 48, mh);
-                      lv_obj_set_style_radius(mouth_, mh / 2, 0);
-                      lv_obj_set_style_bg_color(mouth_, lv_color_hex(c), 0);
-                      lv_obj_align(mouth_, LV_ALIGN_CENTER, 0, 62);
-                      lv_obj_remove_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
-                  } else if (smile) {
-                      lv_obj_set_size(mouth_, 76, 14);
-                      lv_obj_set_style_radius(mouth_, 7, 0);
-                      lv_obj_set_style_bg_color(mouth_, lv_color_hex(c), 0);
-                      lv_obj_align(mouth_, LV_ALIGN_CENTER, 0, 52);
-                      lv_obj_remove_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
-                  } else {
-                      lv_obj_add_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
-                  }
+                  if (speaking_) Mouth(48, (talk_ % 3 == 0) ? 8 : ((talk_ % 3 == 1) ? 22 : 14), c, 62);
+                  else if (mouth == 2) Mouth(64, (talk_ % 2) ? 30 : 38, c, 46);
+                  else if (mouth == 1) Mouth(76, 14, c, 52);
+                  else lv_obj_add_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
+
+                  if (asleep_) Mark("Z z z", 0x5A6B7A, 62, -62);
+                  else if (shape == 10) Mark("?", 0xFFC83D, 0, -78);
+                  else if (shape == 5) Mark((talk_ % 3 == 0) ? "." : ((talk_ % 3 == 1) ? ". ." : ". . ."), c, 0, 50);
+                  else lv_obj_add_flag(mark_, LV_OBJ_FLAG_HIDDEN);
+
                   if (clock_) {
                       if (listening_ || speaking_) lv_obj_add_flag(clock_, LV_OBJ_FLAG_HIDDEN);
                       else lv_obj_remove_flag(clock_, LV_OBJ_FLAG_HIDDEN);
@@ -176,9 +222,20 @@ jobs:
                   return static_cast<OptiEyesDisplay*>(lv_timer_get_user_data(t));
               }
 
+              // eyes open slowly (at start and when waking up)
+              static void OpeningCb(lv_timer_t* t) {
+                  auto* self = Self(t);
+                  if (!self || !self->face_ || self->open_ >= 100) return;
+                  self->open_ += 12;
+                  if (self->open_ > 100) self->open_ = 100;
+                  self->Apply();
+              }
+
               static void BlinkCb(lv_timer_t* t) {
                   auto* self = Self(t);
-                  if (!self || !self->face_ || self->shape_ == 6) return;
+                  if (!self || !self->face_ || self->asleep_ || self->open_ < 100) return;
+                  int s = self->shape_;
+                  if (s == 6 || s == 8 || s == 9) return;
                   for (int i = 0; i < 2; i++) lv_obj_set_height(self->eye_[i], 8);
                   lv_timer_t* open = lv_timer_create(OpenCb, 140, self);
                   lv_timer_set_repeat_count(open, 1);
@@ -189,24 +246,51 @@ jobs:
                   if (self) self->Apply();
               }
 
-              // when idle, the eyes look around a little
+              // when idle, the eyes look around a little; sometimes a wink
               static void GlanceCb(lv_timer_t* t) {
                   auto* self = Self(t);
-                  if (!self || self->listening_ || self->speaking_ || self->shape_ != 0) return;
-                  int k = rand() % 5;
+                  if (!self || self->listening_ || self->speaking_ || self->shape_ != 0 || self->asleep_) return;
+                  int k = rand() % 12;
+                  if (k == 11) {
+                      self->shape_ = 9;
+                      self->Apply();
+                      lv_timer_t* back = lv_timer_create(UnwinkCb, 700, self);
+                      lv_timer_set_repeat_count(back, 1);
+                      return;
+                  }
                   const int xs[5] = {0, -14, 14, 0, 0};
                   const int ys[5] = {0, 0, 0, -10, 6};
-                  self->gx_ = xs[k];
-                  self->gy_ = ys[k];
+                  self->gx_ = xs[k % 5];
+                  self->gy_ = ys[k % 5];
                   self->Apply();
               }
 
-              // while speaking, the mouth moves
+              static void UnwinkCb(lv_timer_t* t) {
+                  auto* self = Self(t);
+                  if (self && self->shape_ == 9) { self->shape_ = 0; self->Apply(); }
+              }
+
+              // mouth while speaking, laughing mouth, thinking dots
               static void TalkCb(lv_timer_t* t) {
                   auto* self = Self(t);
-                  if (!self || !self->speaking_) return;
+                  if (!self || self->asleep_) return;
+                  if (!self->speaking_ && self->shape_ != 8 && self->shape_ != 5) return;
                   self->talk_++;
+                  if (!self->speaking_ && (self->talk_ % 3)) return;   // slower when not speaking
                   self->Apply();
+              }
+
+              // 5 minutes with no talk: eyes close with "Z z z"; "Hi OPTI" wakes it
+              static void IdleCb(lv_timer_t* t) {
+                  auto* self = Self(t);
+                  if (!self || !self->face_) return;
+                  if (self->listening_ || self->speaking_) { self->idle_ = 0; return; }
+                  if (!self->asleep_ && ++self->idle_ >= 300) {
+                      self->asleep_ = true;
+                      self->shape_ = 0;
+                      self->gx_ = self->gy_ = 0;
+                      self->Apply();
+                  }
               }
 
               void UpdateClock() {
