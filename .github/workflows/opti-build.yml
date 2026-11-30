@@ -22,7 +22,7 @@ jobs:
           sed -i 's/#define DISPLAY_MOSI_PIN      GPIO_NUM_47/#define DISPLAY_MOSI_PIN      GPIO_NUM_41/' $f
           sed -i 's/#define DISPLAY_CLK_PIN       GPIO_NUM_21/#define DISPLAY_CLK_PIN       GPIO_NUM_42/' $f
           sed -i 's/#define DISPLAY_DC_PIN        GPIO_NUM_40/#define DISPLAY_DC_PIN        GPIO_NUM_43/' $f
-          sed -i 's/#define DISPLAY_RST_PIN       GPIO_NUM_45/#define DISPLAY_RST_PIN       GPIO_NUM_NC/' $f
+          sed -i 's/#define DISPLAY_RST_PIN       GPIO_NUM_45/#define DISPLAY_RST_PIN       GPIO_NUM_44/' $f
           sed -i 's/#define DISPLAY_CS_PIN        GPIO_NUM_41/#define DISPLAY_CS_PIN        GPIO_NUM_NC/' $f
           grep -n "DISPLAY_.*_PIN" $f | head -8
           grep -q "DISPLAY_DC_PIN        GPIO_NUM_43" $f
