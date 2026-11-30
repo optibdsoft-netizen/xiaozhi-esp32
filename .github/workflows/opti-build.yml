@@ -1,0 +1,64 @@
+name: OPTI robot firmware
+
+on:
+  push:
+    branches:
+      - opti
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:release-v6.1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Round GC9A01 screen on the header pins
+        shell: bash
+        run: |
+          f=main/boards/bread-compact-wifi-lcd/config.h
+          sed -i 's/#define DISPLAY_BACKLIGHT_PIN GPIO_NUM_42/#define DISPLAY_BACKLIGHT_PIN GPIO_NUM_NC/' $f
+          sed -i 's/#define DISPLAY_MOSI_PIN      GPIO_NUM_47/#define DISPLAY_MOSI_PIN      GPIO_NUM_41/' $f
+          sed -i 's/#define DISPLAY_CLK_PIN       GPIO_NUM_21/#define DISPLAY_CLK_PIN       GPIO_NUM_42/' $f
+          sed -i 's/#define DISPLAY_DC_PIN        GPIO_NUM_40/#define DISPLAY_DC_PIN        GPIO_NUM_43/' $f
+          sed -i 's/#define DISPLAY_RST_PIN       GPIO_NUM_45/#define DISPLAY_RST_PIN       GPIO_NUM_NC/' $f
+          sed -i 's/#define DISPLAY_CS_PIN        GPIO_NUM_41/#define DISPLAY_CS_PIN        GPIO_NUM_NC/' $f
+          grep -n "DISPLAY_.*_PIN" $f | head -8
+          grep -q "DISPLAY_DC_PIN        GPIO_NUM_43" $f
+          grep -q "DISPLAY_MOSI_PIN      GPIO_NUM_41" $f
+
+      - name: Settings (GC9A01 screen, our server, logs on USB)
+        shell: bash
+        run: |
+          cat > main/boards/bread-compact-wifi-lcd/config.json <<'EOF'
+          {
+              "type": "bread-compact-wifi-lcd",
+              "target": "esp32s3",
+              "builds": [
+                  {
+                      "name": "bread-compact-wifi-lcd",
+                      "sdkconfig_append": [
+                          "CONFIG_LCD_GC9A01_240X240=y",
+                          "CONFIG_OTA_URL=\"http://13.140.253.169:8003/xiaozhi/ota/\"",
+                          "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y"
+                      ]
+                  }
+              ]
+          }
+          EOF
+          cat main/boards/bread-compact-wifi-lcd/config.json
+
+      - name: Build
+        shell: bash
+        run: |
+          source "$IDF_PATH/export.sh"
+          python scripts/build.py bread-compact-wifi-lcd --name bread-compact-wifi-lcd
+          grep -E "CONFIG_LCD_GC9A01_240X240=y|CONFIG_OTA_URL=|CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y" build/config/sdkconfig.h sdkconfig 2>/dev/null | head
+          ls -la build/merged-binary.bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opti-robot-firmware
+          path: build/merged-binary.bin
+          if-no-files-found: error
