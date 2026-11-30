@@ -32,6 +32,138 @@ jobs:
           grep -n "pclk_hz" $c
           grep -q "pclk_hz = 10 \* 1000 \* 1000" $c
 
+      - name: OPTI eyes (full screen face, no text)
+        shell: bash
+        run: |
+          d=main/boards/bread-compact-wifi-lcd
+          cat > $d/opti_eyes.h <<'EOF'
+          #pragma once
+          #include "display/lcd_display.h"
+          #include <cstring>
+
+          // Full-screen OPTI face: two big eyes (and a smile when happy) drawn over the normal UI.
+          class OptiEyesDisplay : public SpiLcdDisplay {
+          public:
+              using SpiLcdDisplay::SpiLcdDisplay;
+
+              void SetupUI() override {
+                  SpiLcdDisplay::SetupUI();
+                  DisplayLockGuard lock(this);
+                  face_ = lv_obj_create(lv_layer_top());
+                  lv_obj_remove_style_all(face_);
+                  lv_obj_set_size(face_, LV_PCT(100), LV_PCT(100));
+                  lv_obj_set_style_bg_color(face_, lv_color_black(), 0);
+                  lv_obj_set_style_bg_opa(face_, LV_OPA_COVER, 0);
+                  lv_obj_remove_flag(face_, LV_OBJ_FLAG_SCROLLABLE);
+                  for (int i = 0; i < 2; i++) {
+                      eye_[i] = MakePart();
+                  }
+                  mouth_ = MakePart();
+                  Apply();
+                  lv_timer_create(BlinkCb, 4000, this);
+              }
+
+              bool SetEmotion(const char* emotion) override {
+                  if (!emotion) return true;
+                  int s = 0;
+                  if (Has(emotion, "happy") || Has(emotion, "laugh") || Has(emotion, "funny") || Has(emotion, "lov") || Has(emotion, "wink") || Has(emotion, "cool") || Has(emotion, "kiss")) s = 1;
+                  else if (Has(emotion, "sad") || Has(emotion, "cry")) s = 2;
+                  else if (Has(emotion, "angry")) s = 3;
+                  else if (Has(emotion, "surpris") || Has(emotion, "shock")) s = 4;
+                  else if (Has(emotion, "think") || Has(emotion, "confus")) s = 5;
+                  else if (Has(emotion, "sleep")) s = 6;
+                  shape_ = s;
+                  DisplayLockGuard lock(this);
+                  Apply();
+                  return true;
+              }
+
+              void SetStatus(const char* status) override {
+                  SpiLcdDisplay::SetStatus(status);
+                  if (!status) return;
+                  DisplayLockGuard lock(this);
+                  if (!face_) return;
+                  bool setup = Has(status, "Wi-Fi") || Has(status, "WiFi") || Has(status, "onfig") || Has(status, "ctivat");
+                  if (setup) lv_obj_add_flag(face_, LV_OBJ_FLAG_HIDDEN);
+                  else lv_obj_remove_flag(face_, LV_OBJ_FLAG_HIDDEN);
+                  if (Has(status, "isten")) color_ = 0x4DFFA6;
+                  else if (Has(status, "peak")) color_ = 0x2EE6FF;
+                  else color_ = 0xE6F4FF;
+                  Apply();
+              }
+
+          private:
+              lv_obj_t* face_ = nullptr;
+              lv_obj_t* eye_[2] = {nullptr, nullptr};
+              lv_obj_t* mouth_ = nullptr;
+              int shape_ = 0;
+              uint32_t color_ = 0xE6F4FF;
+
+              static bool Has(const char* a, const char* b) { return strstr(a, b) != nullptr; }
+
+              lv_obj_t* MakePart() {
+                  lv_obj_t* o = lv_obj_create(face_);
+                  lv_obj_remove_style_all(o);
+                  lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+                  lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+                  return o;
+              }
+
+              // call with the display locked (or from an LVGL timer)
+              void Apply() {
+                  if (!face_) return;
+                  int w = 58, h = 84, r = 29, dx = 50, dy = -8, lh = 0, rh = 0;
+                  uint32_t c = color_;
+                  bool smile = false;
+                  switch (shape_) {
+                      case 1: w = 64; h = 34; r = 17; dy = -14; smile = true; break;
+                      case 2: h = 52; dy = 8; c = 0x5B8CFF; break;
+                      case 3: h = 46; dy = -2; c = 0xFF5050; break;
+                      case 4: w = 72; h = 72; r = 36; break;
+                      case 5: dy = -30; lh = 64; break;
+                      case 6: h = 10; r = 5; break;
+                      default: break;
+                  }
+                  for (int i = 0; i < 2; i++) {
+                      int eh = (i == 0 && lh) ? lh : ((i == 1 && rh) ? rh : h);
+                      lv_obj_set_size(eye_[i], w, eh);
+                      lv_obj_set_style_radius(eye_[i], r, 0);
+                      lv_obj_set_style_bg_color(eye_[i], lv_color_hex(c), 0);
+                      lv_obj_align(eye_[i], LV_ALIGN_CENTER, i == 0 ? -dx : dx, dy);
+                  }
+                  if (smile) {
+                      lv_obj_set_size(mouth_, 76, 14);
+                      lv_obj_set_style_radius(mouth_, 7, 0);
+                      lv_obj_set_style_bg_color(mouth_, lv_color_hex(c), 0);
+                      lv_obj_align(mouth_, LV_ALIGN_CENTER, 0, 58);
+                      lv_obj_remove_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
+                  } else {
+                      lv_obj_add_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
+                  }
+              }
+
+              static void BlinkCb(lv_timer_t* t) {
+                  auto* self = static_cast<OptiEyesDisplay*>(lv_timer_get_user_data(t));
+                  if (!self || !self->face_ || self->shape_ == 6) return;
+                  for (int i = 0; i < 2; i++) lv_obj_set_height(self->eye_[i], 8);
+                  lv_timer_t* open = lv_timer_create(OpenCb, 140, self);
+                  lv_timer_set_repeat_count(open, 1);
+              }
+
+              static void OpenCb(lv_timer_t* t) {
+                  auto* self = static_cast<OptiEyesDisplay*>(lv_timer_get_user_data(t));
+                  if (self) self->Apply();
+              }
+          };
+          EOF
+          c=$d/compact_wifi_board_lcd.cc
+          sed -i 's|#include "display/lcd_display.h"|#include "display/lcd_display.h"\n#include "opti_eyes.h"|' $c
+          sed -i 's/display_ = new SpiLcdDisplay(/display_ = new OptiEyesDisplay(/' $c
+          grep -n "opti_eyes\|OptiEyesDisplay" $c
+          grep -q "new OptiEyesDisplay(" $c
+          sed -i 's/strftime(time_str, sizeof(time_str), "%H:%M", tm_now);/strftime(time_str, sizeof(time_str), "%I:%M %p", tm_now);/' main/display/lvgl_display/lvgl_display.cc
+          grep -n "strftime(time_str" main/display/lvgl_display/lvgl_display.cc
+
       - name: Settings (GC9A01 screen, our server, logs on USB)
         shell: bash
         run: |
