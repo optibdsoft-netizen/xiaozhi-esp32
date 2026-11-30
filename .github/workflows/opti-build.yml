@@ -32,7 +32,7 @@ jobs:
           grep -n "pclk_hz" $c
           grep -q "pclk_hz = 10 \* 1000 \* 1000" $c
 
-      - name: OPTI eyes (full screen face, no text)
+      - name: OPTI face (mascot style ring eyes, no text)
         shell: bash
         env:
           OPTI_POLL_URL: ${{ secrets.OPTI_POLL_URL }}
@@ -47,8 +47,9 @@ jobs:
           #include <cstdlib>
           #include <ctime>
 
-          // Full-screen OPTI face: two big eyes that open at start, blink, look around, a mouth that talks,
-          // colours for listening / speaking, 11 moods from the AI, sleep after 5 idle minutes, a 12-hour clock.
+          // OPTI face like the app mascot: black visor, two glowing orange ring eyes with a white shine dot,
+          // and an orange smile. Eyes open at start, blink, look around; the mouth talks; 11 moods from the AI;
+          // sleep after 5 idle minutes; a small 12-hour clock; "Hi OPTI" kept alive; news from the ERP.
           class OptiEyesDisplay : public SpiLcdDisplay {
           public:
 
@@ -62,14 +63,16 @@ jobs:
                   lv_obj_set_style_bg_opa(face_, LV_OPA_COVER, 0);
                   lv_obj_remove_flag(face_, LV_OBJ_FLAG_SCROLLABLE);
                   for (int i = 0; i < 2; i++) {
+                      glow_[i] = MakePart();
                       blush_[i] = MakePart();
                       eye_[i] = MakePart();
+                      dot_[i] = MakePart();
                   }
                   mouth_ = MakePart();
                   clock_ = lv_label_create(face_);
-                  lv_obj_set_style_text_color(clock_, lv_color_hex(0x5A6B7A), 0);
+                  lv_obj_set_style_text_color(clock_, lv_color_hex(0x6B5A48), 0);
                   lv_label_set_text(clock_, "");
-                  lv_obj_align(clock_, LV_ALIGN_BOTTOM_MID, 0, -22);
+                  lv_obj_align(clock_, LV_ALIGN_BOTTOM_MID, 0, -16);
                   mark_ = lv_label_create(face_);
                   lv_label_set_text(mark_, "");
                   open_ = 0;
@@ -121,8 +124,11 @@ jobs:
               }
 
           private:
+              static constexpr uint32_t ORANGE = 0xFF8A1E;
               lv_obj_t* face_ = nullptr;
               lv_obj_t* eye_[2] = {nullptr, nullptr};
+              lv_obj_t* dot_[2] = {nullptr, nullptr};
+              lv_obj_t* glow_[2] = {nullptr, nullptr};
               lv_obj_t* blush_[2] = {nullptr, nullptr};
               lv_obj_t* mouth_ = nullptr;
               lv_obj_t* clock_ = nullptr;
@@ -131,6 +137,7 @@ jobs:
               bool listening_ = false;
               bool speaking_ = false;
               bool asleep_ = false;
+              bool blink_ = false;
               int idle_ = 0;
               int ww_ = 0;            // seconds since the wake word was last restarted
               int open_ = 100;
@@ -146,18 +153,31 @@ jobs:
               lv_obj_t* MakePart() {
                   lv_obj_t* o = lv_obj_create(face_);
                   lv_obj_remove_style_all(o);
-                  lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
                   lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+                  lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
                   return o;
               }
 
-              void Mouth(int w, int h, uint32_t c, int y) {
-                  lv_obj_set_size(mouth_, w, h);
-                  lv_obj_set_style_radius(mouth_, h / 2, 0);
-                  lv_obj_set_style_bg_color(mouth_, lv_color_hex(c), 0);
-                  lv_obj_align(mouth_, LV_ALIGN_CENTER, 0, y);
-                  lv_obj_remove_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
+              // one shape: an outline (ring / arc, by border side) or a filled pill
+              static void Shape(lv_obj_t* o, int w, int h, int x, int y, uint32_t c, int bw, lv_border_side_t side, bool fill, lv_opa_t opa = LV_OPA_COVER) {
+                  lv_obj_set_size(o, w, h);
+                  lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
+                  if (fill) {
+                      lv_obj_set_style_bg_color(o, lv_color_hex(c), 0);
+                      lv_obj_set_style_bg_opa(o, opa, 0);
+                      lv_obj_set_style_border_width(o, 0, 0);
+                  } else {
+                      lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, 0);
+                      lv_obj_set_style_border_width(o, bw, 0);
+                      lv_obj_set_style_border_color(o, lv_color_hex(c), 0);
+                      lv_obj_set_style_border_opa(o, opa, 0);
+                      lv_obj_set_style_border_side(o, side, 0);
+                  }
+                  lv_obj_align(o, LV_ALIGN_CENTER, x, y);
+                  lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
               }
+
+              static void Hide(lv_obj_t* o) { lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); }
 
               void Mark(const char* text, uint32_t c, int x, int y) {
                   lv_label_set_text(mark_, text);
@@ -170,56 +190,75 @@ jobs:
               void Apply() {
                   if (!face_) return;
                   int shape = asleep_ ? 6 : shape_;
-                  int w = 58, h = 84, r = 29, dx = 50, dy = -14;
-                  int h0 = -1, h1 = -1;   // one eye different (wink / confused / thinking)
-                  uint32_t c = listening_ ? 0x4DFFA6 : (speaking_ ? 0x2EE6FF : 0xE6F4FF);
-                  int mouth = 0;          // 0 none, 1 smile, 2 open laugh
+                  int d = 64, bw = 9, dx = 48, dy = -18, my = 40;
+                  uint32_t c = listening_ ? 0xFFB52E : ORANGE;
+                  // eye kinds: 0 ring, 1 happy arc (top half), 2 closed line
+                  int k0 = 0, k1 = 0, d1 = 0;
+                  int mouth = 1;   // 0 none, 1 smile, 2 frown, 3 open (talk), 4 big open (laugh), 5 "o", 6 flat
                   bool blush = false;
                   switch (shape) {
-                      case 1: w = 64; h = 34; r = 17; dy = -20; mouth = 1; break;
-                      case 2: h = 52; dy = 2; c = 0x5B8CFF; break;
-                      case 3: h = 46; dy = -8; c = 0xFF5050; break;
-                      case 4: w = 72; h = 72; r = 36; break;
-                      case 5: dy = -34; h0 = 64; break;
-                      case 6: h = 10; r = 5; break;
-                      case 7: w = 66; h = 66; r = 33; c = 0xFF6FAE; mouth = 1; blush = true; break;
-                      case 8: w = 66; h = 14; r = 7; dy = -24; mouth = 2; break;
-                      case 9: h1 = 8; mouth = 1; break;
-                      case 10: h0 = 92; h1 = 50; break;
-                      case 11: w = 70; h = 30; r = 8; dy = -18; c = 0xFFC83D; mouth = 1; break;
+                      case 1: k0 = k1 = 1; break;                                       // happy
+                      case 2: c = 0x5B8CFF; mouth = 2; dy = -12; d = 58; break;          // sad
+                      case 3: c = 0xFF4A3D; mouth = 6; d = 56; break;                    // angry
+                      case 4: d = 74; mouth = 5; break;                                  // surprised
+                      case 5: mouth = 0; break;                                          // thinking
+                      case 6: k0 = k1 = 2; mouth = 0; break;                             // sleepy
+                      case 7: c = 0xFF5FA2; blush = true; break;                         // love
+                      case 8: k0 = k1 = 1; mouth = 4; break;                             // laugh
+                      case 9: k1 = 1; break;                                             // wink
+                      case 10: d1 = 42; mouth = 6; break;                                // confused
+                      case 11: c = 0xFFC400; k0 = k1 = 1; break;                         // cool / good news
                       default: break;
                   }
-                  if (listening_ && shape == 0) { w = 64; h = 92; r = 32; }
+                  if (listening_ && shape == 0) d = 70;
+                  if (speaking_) mouth = 3;
+                  if (blink_) { k0 = k1 = 2; }
                   for (int i = 0; i < 2; i++) {
-                      int eh = (i == 0 && h0 > 0) ? h0 : ((i == 1 && h1 > 0) ? h1 : h);
-                      eh = eh * open_ / 100;
-                      if (eh < 6) eh = 6;
-                      lv_obj_set_size(eye_[i], w, eh);
-                      lv_obj_set_style_radius(eye_[i], eh < 2 * r ? eh / 2 : r, 0);
-                      lv_obj_set_style_bg_color(eye_[i], lv_color_hex(c), 0);
-                      lv_obj_align(eye_[i], LV_ALIGN_CENTER, (i == 0 ? -dx : dx) + gx_, dy + gy_);
-                      if (blush) {
-                          lv_obj_set_size(blush_[i], 34, 14);
-                          lv_obj_set_style_radius(blush_[i], 7, 0);
-                          lv_obj_set_style_bg_color(blush_[i], lv_color_hex(0x8A2D55), 0);
-                          lv_obj_align(blush_[i], LV_ALIGN_CENTER, (i == 0 ? -dx - 10 : dx + 10), 40);
-                          lv_obj_remove_flag(blush_[i], LV_OBJ_FLAG_HIDDEN);
+                      int ex = (i == 0 ? -dx : dx);
+                      int di = (i == 1 && d1) ? d1 : d;
+                      int kind = i == 0 ? k0 : k1;
+                      int h = di * open_ / 100;
+                      if (h < bw * 2 + 2) h = bw * 2 + 2;
+                      if (kind == 0) {
+                          Shape(eye_[i], di, h, ex, dy, c, bw, LV_BORDER_SIDE_FULL, false);
+                          if (open_ >= 100) {
+                              Shape(glow_[i], di + 16, di + 16, ex, dy, c, 5, LV_BORDER_SIDE_FULL, false, LV_OPA_30);
+                              int sd = di / 6;
+                              Shape(dot_[i], sd, sd, ex - di / 9 + gx_, dy - di / 9 + gy_, 0xFFF4E0, 0, LV_BORDER_SIDE_FULL, true);
+                          } else {
+                              Hide(glow_[i]);
+                              Hide(dot_[i]);
+                          }
+                      } else if (kind == 1) {
+                          Shape(eye_[i], di, di, ex, dy + di / 4, c, bw, LV_BORDER_SIDE_TOP, false);
+                          Hide(glow_[i]);
+                          Hide(dot_[i]);
                       } else {
-                          lv_obj_add_flag(blush_[i], LV_OBJ_FLAG_HIDDEN);
+                          Shape(eye_[i], di, bw, ex, dy, c, 0, LV_BORDER_SIDE_FULL, true);
+                          Hide(glow_[i]);
+                          Hide(dot_[i]);
                       }
+                      if (blush) Shape(blush_[i], 30, 12, (i == 0 ? -dx - 12 : dx + 12), dy + 44, 0xFF5FA2, 0, LV_BORDER_SIDE_FULL, true, LV_OPA_50);
+                      else Hide(blush_[i]);
                   }
-                  if (speaking_) Mouth(48, (talk_ % 3 == 0) ? 8 : ((talk_ % 3 == 1) ? 22 : 14), c, 62);
-                  else if (mouth == 2) Mouth(64, (talk_ % 2) ? 30 : 38, c, 46);
-                  else if (mouth == 1) Mouth(76, 14, c, 52);
-                  else lv_obj_add_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
+                  switch (mouth) {
+                      case 1: Shape(mouth_, 78, 44, 0, my, c, 7, LV_BORDER_SIDE_BOTTOM, false); break;
+                      case 2: Shape(mouth_, 60, 36, 0, my + 16, c, 7, LV_BORDER_SIDE_TOP, false); break;
+                      case 3: { int mh = (talk_ % 3 == 0) ? 8 : ((talk_ % 3 == 1) ? 26 : 16);
+                                Shape(mouth_, 46, mh, 0, my + 14, c, 0, LV_BORDER_SIDE_FULL, true); break; }
+                      case 4: Shape(mouth_, 60, (talk_ % 2) ? 30 : 38, 0, my + 14, c, 0, LV_BORDER_SIDE_FULL, true); break;
+                      case 5: Shape(mouth_, 26, 26, 0, my + 14, c, 6, LV_BORDER_SIDE_FULL, false); break;
+                      case 6: Shape(mouth_, 46, 7, 0, my + 16, c, 0, LV_BORDER_SIDE_FULL, true); break;
+                      default: Hide(mouth_); break;
+                  }
 
-                  if (asleep_) Mark("Z z z", 0x5A6B7A, 62, -62);
-                  else if (shape == 10) Mark("?", 0xFFC83D, 0, -78);
-                  else if (shape == 5) Mark((talk_ % 3 == 0) ? "." : ((talk_ % 3 == 1) ? ". ." : ". . ."), c, 0, 50);
-                  else lv_obj_add_flag(mark_, LV_OBJ_FLAG_HIDDEN);
+                  if (asleep_) Mark("Z z z", 0x8A7A66, 64, -70);
+                  else if (shape == 10) Mark("?", 0xFFC400, 0, -84);
+                  else if (shape == 5) Mark((talk_ % 3 == 0) ? "." : ((talk_ % 3 == 1) ? ". ." : ". . ."), c, 0, my + 12);
+                  else Hide(mark_);
 
                   if (clock_) {
-                      if (listening_ || speaking_) lv_obj_add_flag(clock_, LV_OBJ_FLAG_HIDDEN);
+                      if (listening_ || speaking_) Hide(clock_);
                       else lv_obj_remove_flag(clock_, LV_OBJ_FLAG_HIDDEN);
                   }
               }
@@ -241,18 +280,19 @@ jobs:
                   auto* self = Self(t);
                   if (!self || !self->face_ || self->asleep_ || self->open_ < 100) return;
                   int s = self->shape_;
-                  if (s == 6 || s == 8 || s == 9) return;
-                  for (int i = 0; i < 2; i++) lv_obj_set_height(self->eye_[i], 8);
+                  if (s == 1 || s == 6 || s == 8 || s == 9 || s == 11) return;
+                  self->blink_ = true;
+                  self->Apply();
                   lv_timer_t* open = lv_timer_create(OpenCb, 140, self);
                   lv_timer_set_repeat_count(open, 1);
               }
 
               static void OpenCb(lv_timer_t* t) {
                   auto* self = Self(t);
-                  if (self) self->Apply();
+                  if (self) { self->blink_ = false; self->Apply(); }
               }
 
-              // when idle, the eyes look around a little; sometimes a wink
+              // when idle, the shine dots look around a little; sometimes a wink
               static void GlanceCb(lv_timer_t* t) {
                   auto* self = Self(t);
                   if (!self || self->listening_ || self->speaking_ || self->shape_ != 0 || self->asleep_) return;
@@ -264,8 +304,8 @@ jobs:
                       lv_timer_set_repeat_count(back, 1);
                       return;
                   }
-                  const int xs[5] = {0, -14, 14, 0, 0};
-                  const int ys[5] = {0, 0, 0, -10, 6};
+                  const int xs[5] = {0, -10, 12, 2, 0};
+                  const int ys[5] = {0, 2, 2, -8, 10};
                   self->gx_ = xs[k % 5];
                   self->gy_ = ys[k % 5];
                   self->Apply();
