@@ -378,17 +378,6 @@ jobs:
                   auto* self = Self(t);
                   if (!self || !self->face_) return;
                   if (self->listening_ || self->speaking_) { self->idle_ = 0; self->ww_ = 0; return; }
-                  // keep "Hi OPTI" alive: restart wake word detection every 2 idle minutes
-                  if (++self->ww_ >= 120) {
-                      self->ww_ = 0;
-                      Application::GetInstance().Schedule([]() {
-                          auto& app = Application::GetInstance();
-                          if (app.GetDeviceState() != kDeviceStateIdle) return;
-                          auto& audio = app.GetAudioService();
-                          audio.EnableWakeWordDetection(false);
-                          audio.EnableWakeWordDetection(true);
-                      });
-                  }
                   if (!self->asleep_ && ++self->idle_ >= 300) {
                       self->asleep_ = true;
                       self->shape_ = 0;
@@ -478,35 +467,6 @@ jobs:
           sed -i 's/strftime(time_str, sizeof(time_str), "%H:%M", tm_now);/strftime(time_str, sizeof(time_str), "%I:%M %p", tm_now);/' main/display/lvgl_display/lvgl_display.cc
           grep -n "strftime(time_str" main/display/lvgl_display/lvgl_display.cc
 
-      - name: Wake word starts clean every time (fixes "Hi OPTI" not heard after a long idle)
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          p = 'main/audio/wake_words/custom_wake_word.cc'
-          s = open(p).read()
-          old = "void CustomWakeWord::Start() {\n    running_ = true;\n}"
-          new = ("void CustomWakeWord::Start() {\n"
-                 "    std::lock_guard<std::mutex> lock(input_buffer_mutex_);\n"
-                 "    input_buffer_.clear();\n"
-                 "    if (multinet_model_data_ != nullptr) {\n"
-                 "        multinet_->clean(multinet_model_data_);\n"
-                 "    }\n"
-                 "    running_ = true;\n"
-                 "}")
-          assert old in s, "Start() not found"
-          s = s.replace(old, new, 1)
-          # more ways to wake it: "Hi / Hey / Hello / OK OPTI"
-          one = 'commands_.push_back({CONFIG_CUSTOM_WAKE_WORD, CONFIG_CUSTOM_WAKE_WORD_DISPLAY, "wake"});'
-          assert one in s, "wake word line not found"
-          more = (one + '\n        commands_.push_back({"hey opti", "Hey OPTI", "wake"});'
-                  '\n        commands_.push_back({"hello opti", "Hello OPTI", "wake"});'
-                  '\n        commands_.push_back({"ok opti", "OK OPTI", "wake"});')
-          s = s.replace(one, more, 1)
-          open(p, 'w').write(s)
-          print("patched", p)
-          PY
-          grep -n -A7 "void CustomWakeWord::Start" main/audio/wake_words/custom_wake_word.cc
-
       - name: Settings (GC9A01 screen, our server, logs on USB)
         shell: bash
         run: |
@@ -549,7 +509,7 @@ jobs:
           CONFIG_USE_CUSTOM_WAKE_WORD=y
           CONFIG_CUSTOM_WAKE_WORD="hi opti"
           CONFIG_CUSTOM_WAKE_WORD_DISPLAY="Hi OPTI"
-          CONFIG_CUSTOM_WAKE_WORD_THRESHOLD=10
+          CONFIG_CUSTOM_WAKE_WORD_THRESHOLD=15
           CONFIG_SR_MN_EN_MULTINET7_QUANT=y
           EOF
           idf.py build
