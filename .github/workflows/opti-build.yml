@@ -34,12 +34,15 @@ jobs:
 
       - name: OPTI eyes (full screen face, no text)
         shell: bash
+        env:
+          OPTI_POLL_URL: ${{ secrets.OPTI_POLL_URL }}
         run: |
           d=main/boards/bread-compact-wifi-lcd
           cat > $d/opti_eyes.h <<'EOF'
           #pragma once
           #include "display/lcd_display.h"
           #include "application.h"
+          #include "opti_notify.h"
           #include <cstring>
           #include <cstdlib>
           #include <ctime>
@@ -78,6 +81,7 @@ jobs:
                   lv_timer_create(ClockCb, 10000, this);
                   lv_timer_create(IdleCb, 1000, this);
                   ClockCb(nullptr);
+                  StartOptiNotify();
               }
 
               bool SetEmotion(const char* emotion) override {
@@ -329,6 +333,56 @@ jobs:
                   : SpiLcdDisplay(io, panel, w, h, ox, oy, mx, my, swap) { instance_ = this; }
           };
           EOF
+          cat > $d/opti_notify.h <<'EOF'
+          #pragma once
+          #include "application.h"
+          #include "board.h"
+          #include "opti_secret.h"
+          #include <esp_log.h>
+          #include <freertos/FreeRTOS.h>
+          #include <freertos/task.h>
+          #include <cstdlib>
+          #include <cstring>
+          #include <string>
+
+          // News from the ERP (new orders, morning summary): ask the alert link every minute.
+          // When something is waiting and the robot is idle, start a talk with the text "OPTI_NOTIFY";
+          // the ERP answers with the news and the robot says it.
+          inline void OptiNotifyTask(void*) {
+              vTaskDelay(pdMS_TO_TICKS(40000));
+              while (true) {
+                  auto& app = Application::GetInstance();
+                  if (app.GetDeviceState() == kDeviceStateIdle) {
+                      auto network = Board::GetInstance().GetNetwork();
+                      if (network != nullptr) {
+                          auto http = network->CreateHttp(0);
+                          if (http && http->Open("GET", OPTI_POLL_URL)) {
+                              if (http->GetStatusCode() == 200) {
+                                  std::string body = http->ReadAll();
+                                  auto p = body.find("\"n\":");
+                                  if (p != std::string::npos && atoi(body.c_str() + p + 4) > 0) {
+                                      ESP_LOGI("OptiNotify", "news waiting: %s", body.c_str());
+                                      app.WakeWordInvoke("OPTI_NOTIFY");
+                                  }
+                              }
+                              http->Close();
+                          }
+                      }
+                  }
+                  vTaskDelay(pdMS_TO_TICKS(60000));
+              }
+          }
+
+          inline void StartOptiNotify() {
+              if (strlen(OPTI_POLL_URL) < 12) {
+                  ESP_LOGW("OptiNotify", "no alert link (GitHub secret OPTI_POLL_URL), news off");
+                  return;
+              }
+              xTaskCreate(OptiNotifyTask, "opti_notify", 8192, nullptr, 2, nullptr);
+          }
+          EOF
+          printf '#pragma once\n#define OPTI_POLL_URL "%s"\n' "$OPTI_POLL_URL" > $d/opti_secret.h
+          if [ -n "$OPTI_POLL_URL" ]; then echo "alert link: set"; else echo "alert link: EMPTY (news off)"; fi
           c=$d/compact_wifi_board_lcd.cc
           sed -i 's|#include "display/lcd_display.h"|#include "display/lcd_display.h"\n#include "opti_eyes.h"|' $c
           sed -i 's/display_ = new SpiLcdDisplay(/display_ = new OptiEyesDisplay(/' $c
