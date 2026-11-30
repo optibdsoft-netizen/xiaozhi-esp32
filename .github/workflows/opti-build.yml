@@ -501,7 +501,15 @@ jobs:
                  "    running_ = true;\n"
                  "}")
           assert old in s, "Start() not found"
-          open(p, 'w').write(s.replace(old, new, 1))
+          s = s.replace(old, new, 1)
+          # more ways to wake it: "Hi / Hey / Hello / OK OPTI"
+          one = 'commands_.push_back({CONFIG_CUSTOM_WAKE_WORD, CONFIG_CUSTOM_WAKE_WORD_DISPLAY, "wake"});'
+          assert one in s, "wake word line not found"
+          more = (one + '\n        commands_.push_back({"hey opti", "Hey OPTI", "wake"});'
+                  '\n        commands_.push_back({"hello opti", "Hello OPTI", "wake"});'
+                  '\n        commands_.push_back({"ok opti", "OK OPTI", "wake"});')
+          s = s.replace(one, more, 1)
+          open(p, 'w').write(s)
           print("patched", p)
           PY
           grep -n -A7 "void CustomWakeWord::Start" main/audio/wake_words/custom_wake_word.cc
@@ -548,7 +556,7 @@ jobs:
           CONFIG_USE_CUSTOM_WAKE_WORD=y
           CONFIG_CUSTOM_WAKE_WORD="hi opti"
           CONFIG_CUSTOM_WAKE_WORD_DISPLAY="Hi OPTI"
-          CONFIG_CUSTOM_WAKE_WORD_THRESHOLD=15
+          CONFIG_CUSTOM_WAKE_WORD_THRESHOLD=10
           CONFIG_SR_MN_EN_MULTINET7_QUANT=y
           EOF
           idf.py build
