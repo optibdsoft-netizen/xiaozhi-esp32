@@ -39,6 +39,7 @@ jobs:
           cat > $d/opti_eyes.h <<'EOF'
           #pragma once
           #include "display/lcd_display.h"
+          #include "application.h"
           #include <cstring>
           #include <cstdlib>
           #include <ctime>
@@ -127,6 +128,7 @@ jobs:
               bool speaking_ = false;
               bool asleep_ = false;
               int idle_ = 0;
+              int ww_ = 0;            // seconds since the wake word was last restarted
               int open_ = 100;
               int gx_ = 0, gy_ = 0, talk_ = 0;
 
@@ -284,7 +286,18 @@ jobs:
               static void IdleCb(lv_timer_t* t) {
                   auto* self = Self(t);
                   if (!self || !self->face_) return;
-                  if (self->listening_ || self->speaking_) { self->idle_ = 0; return; }
+                  if (self->listening_ || self->speaking_) { self->idle_ = 0; self->ww_ = 0; return; }
+                  // keep "Hi OPTI" alive: restart wake word detection every 2 idle minutes
+                  if (++self->ww_ >= 120) {
+                      self->ww_ = 0;
+                      Application::GetInstance().Schedule([]() {
+                          auto& app = Application::GetInstance();
+                          if (app.GetDeviceState() != kDeviceStateIdle) return;
+                          auto& audio = app.GetAudioService();
+                          audio.EnableWakeWordDetection(false);
+                          audio.EnableWakeWordDetection(true);
+                      });
+                  }
                   if (!self->asleep_ && ++self->idle_ >= 300) {
                       self->asleep_ = true;
                       self->shape_ = 0;
@@ -323,6 +336,27 @@ jobs:
           grep -q "new OptiEyesDisplay(" $c
           sed -i 's/strftime(time_str, sizeof(time_str), "%H:%M", tm_now);/strftime(time_str, sizeof(time_str), "%I:%M %p", tm_now);/' main/display/lvgl_display/lvgl_display.cc
           grep -n "strftime(time_str" main/display/lvgl_display/lvgl_display.cc
+
+      - name: Wake word starts clean every time (fixes "Hi OPTI" not heard after a long idle)
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          p = 'main/audio/wake_words/custom_wake_word.cc'
+          s = open(p).read()
+          old = "void CustomWakeWord::Start() {\n    running_ = true;\n}"
+          new = ("void CustomWakeWord::Start() {\n"
+                 "    std::lock_guard<std::mutex> lock(input_buffer_mutex_);\n"
+                 "    input_buffer_.clear();\n"
+                 "    if (multinet_model_data_ != nullptr) {\n"
+                 "        multinet_->clean(multinet_model_data_);\n"
+                 "    }\n"
+                 "    running_ = true;\n"
+                 "}")
+          assert old in s, "Start() not found"
+          open(p, 'w').write(s.replace(old, new, 1))
+          print("patched", p)
+          PY
+          grep -n -A7 "void CustomWakeWord::Start" main/audio/wake_words/custom_wake_word.cc
 
       - name: Settings (GC9A01 screen, our server, logs on USB)
         shell: bash
