@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Round GC9A01 screen on the header pins
+      - name: Round GC9A01 screen on the header pins (10 MHz for jumper wires)
         shell: bash
         run: |
           f=main/boards/bread-compact-wifi-lcd/config.h
@@ -27,6 +27,10 @@ jobs:
           grep -n "DISPLAY_.*_PIN" $f | head -8
           grep -q "DISPLAY_DC_PIN        GPIO_NUM_43" $f
           grep -q "DISPLAY_MOSI_PIN      GPIO_NUM_41" $f
+          c=main/boards/bread-compact-wifi-lcd/compact_wifi_board_lcd.cc
+          sed -i 's/io_config.pclk_hz = 40 \* 1000 \* 1000;/io_config.pclk_hz = 10 * 1000 * 1000;/' $c
+          grep -n "pclk_hz" $c
+          grep -q "pclk_hz = 10 \* 1000 \* 1000" $c
 
       - name: Settings (GC9A01 screen, our server, logs on USB)
         shell: bash
@@ -54,7 +58,8 @@ jobs:
         run: |
           source "$IDF_PATH/export.sh"
           python scripts/build.py bread-compact-wifi-lcd --name bread-compact-wifi-lcd
-          grep -E "CONFIG_LCD_GC9A01_240X240=y|CONFIG_OTA_URL=|CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y" build/config/sdkconfig.h sdkconfig 2>/dev/null | head
+          grep -E "CONFIG_LCD_GC9A01_240X240|CONFIG_LCD_ST7789_240X320|CONFIG_OTA_URL|CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG|CONFIG_ESP_CONSOLE_UART_DEFAULT" sdkconfig || true
+          grep -q "CONFIG_LCD_GC9A01_240X240=y" sdkconfig
           ls -la build/merged-binary.bin
 
       - uses: actions/upload-artifact@v4
