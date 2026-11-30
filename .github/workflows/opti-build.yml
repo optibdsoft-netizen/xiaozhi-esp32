@@ -67,8 +67,10 @@ jobs:
                       blush_[i] = MakePart();
                       eye_[i] = MakePart();
                       dot_[i] = MakePart();
+                      arcEye_[i] = MakeArc();
                   }
                   mouth_ = MakePart();
+                  arcMouth_ = MakeArc();
                   clock_ = lv_label_create(face_);
                   lv_obj_set_style_text_color(clock_, lv_color_hex(0x6B5A48), 0);
                   lv_label_set_text(clock_, "");
@@ -131,6 +133,8 @@ jobs:
               lv_obj_t* glow_[2] = {nullptr, nullptr};
               lv_obj_t* blush_[2] = {nullptr, nullptr};
               lv_obj_t* mouth_ = nullptr;
+              lv_obj_t* arcEye_[2] = {nullptr, nullptr};   // curved happy eyes
+              lv_obj_t* arcMouth_ = nullptr;              // curved smile / frown
               lv_obj_t* clock_ = nullptr;
               lv_obj_t* mark_ = nullptr;
               int shape_ = 0;
@@ -156,6 +160,29 @@ jobs:
                   lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
                   lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
                   return o;
+              }
+
+              // a curved line (part of a circle); angles: 0 = right, 90 = down
+              lv_obj_t* MakeArc() {
+                  lv_obj_t* a = lv_arc_create(face_);
+                  lv_obj_remove_style_all(a);
+                  lv_obj_remove_flag(a, LV_OBJ_FLAG_CLICKABLE);
+                  lv_obj_remove_flag(a, LV_OBJ_FLAG_SCROLLABLE);
+                  lv_obj_set_style_arc_opa(a, LV_OPA_TRANSP, LV_PART_INDICATOR);
+                  lv_obj_set_style_bg_opa(a, LV_OPA_TRANSP, LV_PART_KNOB);
+                  lv_obj_set_style_arc_rounded(a, true, LV_PART_MAIN);
+                  lv_obj_add_flag(a, LV_OBJ_FLAG_HIDDEN);
+                  return a;
+              }
+
+              static void Arc(lv_obj_t* a, int size, int x, int y, int start, int end, uint32_t c, int w) {
+                  lv_obj_set_size(a, size, size);
+                  lv_arc_set_bg_angles(a, start, end);
+                  lv_obj_set_style_arc_width(a, w, LV_PART_MAIN);
+                  lv_obj_set_style_arc_color(a, lv_color_hex(c), LV_PART_MAIN);
+                  lv_obj_set_style_arc_opa(a, LV_OPA_COVER, LV_PART_MAIN);
+                  lv_obj_align(a, LV_ALIGN_CENTER, x, y);
+                  lv_obj_remove_flag(a, LV_OBJ_FLAG_HIDDEN);
               }
 
               // one shape: an outline (ring / arc, by border side) or a filled pill
@@ -219,6 +246,7 @@ jobs:
                       int kind = i == 0 ? k0 : k1;
                       int h = di * open_ / 100;
                       if (h < bw * 2 + 2) h = bw * 2 + 2;
+                      if (kind != 1) Hide(arcEye_[i]);
                       if (kind == 0) {
                           Shape(eye_[i], di, h, ex, dy, c, bw, LV_BORDER_SIDE_FULL, false);
                           if (open_ >= 100) {
@@ -230,7 +258,8 @@ jobs:
                               Hide(dot_[i]);
                           }
                       } else if (kind == 1) {
-                          Shape(eye_[i], di, di, ex, dy + di / 4, c, bw, LV_BORDER_SIDE_TOP, false);
+                          Hide(eye_[i]);
+                          Arc(arcEye_[i], di, ex, dy + di / 4, 200, 340, c, bw);
                           Hide(glow_[i]);
                           Hide(dot_[i]);
                       } else {
@@ -241,9 +270,11 @@ jobs:
                       if (blush) Shape(blush_[i], 30, 12, (i == 0 ? -dx - 12 : dx + 12), dy + 44, 0xFF5FA2, 0, LV_BORDER_SIDE_FULL, true, LV_OPA_50);
                       else Hide(blush_[i]);
                   }
+                  if (mouth == 1 || mouth == 2) Hide(mouth_);
+                  else Hide(arcMouth_);
                   switch (mouth) {
-                      case 1: Shape(mouth_, 78, 44, 0, my, c, 7, LV_BORDER_SIDE_BOTTOM, false); break;
-                      case 2: Shape(mouth_, 60, 36, 0, my + 16, c, 7, LV_BORDER_SIDE_TOP, false); break;
+                      case 1: Arc(arcMouth_, 86, 0, my - 22, 35, 145, c, 7); break;        // smile
+                      case 2: Arc(arcMouth_, 70, 0, my + 44, 215, 325, c, 7); break;       // frown
                       case 3: { int mh = (talk_ % 3 == 0) ? 8 : ((talk_ % 3 == 1) ? 26 : 16);
                                 Shape(mouth_, 46, mh, 0, my + 14, c, 0, LV_BORDER_SIDE_FULL, true); break; }
                       case 4: Shape(mouth_, 60, (talk_ % 2) ? 30 : 38, 0, my + 14, c, 0, LV_BORDER_SIDE_FULL, true); break;
@@ -464,6 +495,7 @@ jobs:
                       "name": "bread-compact-wifi-lcd",
                       "sdkconfig_append": [
                           "CONFIG_LCD_GC9A01_240X240=y",
+                          "CONFIG_LV_USE_ARC=y",
                           "CONFIG_OTA_URL=\"http://13.140.253.169:8003/xiaozhi/ota/\"",
                           "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y"
                       ]
