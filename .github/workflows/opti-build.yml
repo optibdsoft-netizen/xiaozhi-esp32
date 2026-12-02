@@ -44,6 +44,7 @@ jobs:
           #include "application.h"
           #include "opti_notify.h"
           #include <cstring>
+          #include <cstdio>
           #include <cstdlib>
           #include <ctime>
 
@@ -77,6 +78,21 @@ jobs:
                   lv_obj_align(clock_, LV_ALIGN_BOTTOM_MID, 0, -16);
                   mark_ = lv_label_create(face_);
                   lv_label_set_text(mark_, "");
+                  for (int i = 0; i < 2; i++) {
+                      brow_[i] = MakeLine();
+                      heartV_[i] = MakeLine();
+                      heartA_[i] = MakePart();
+                      heartB_[i] = MakePart();
+                      glass_[i] = MakePart();
+                  }
+                  tear_ = MakePart();
+                  bridge_ = MakePart();
+                  wave_ = MakeLine();
+                  vol_ = lv_label_create(face_);
+                  lv_obj_set_style_text_color(vol_, lv_color_hex(0xFFF4E0), 0);
+                  lv_label_set_text(vol_, "");
+                  lv_obj_align(vol_, LV_ALIGN_BOTTOM_MID, 0, -40);
+                  lv_obj_add_flag(vol_, LV_OBJ_FLAG_HIDDEN);
                   open_ = 0;
                   Apply();
                   lv_timer_create(OpeningCb, 60, this);
@@ -103,17 +119,33 @@ jobs:
                   else if (Has(emotion, "surpris") || Has(emotion, "shock")) s = 4;
                   else if (Has(emotion, "think")) s = 5;
                   else if (Has(emotion, "sleep")) s = 6;
-                  bool giggle = false;
-                  {
-                      DisplayLockGuard lock(this);
-                      giggle = (s == 8 && shape_ != 8);
-                      shape_ = s;
-                      if (s != 0) Wake();
-                      Apply();
-                  }
-                  // laugh sound: off until a real recorded laugh is added (main/assets/common/giggle.ogg)
-                  (void)giggle;
+                  DisplayLockGuard lock(this);
+                  shape_ = s;
+                  if (s != 0) Wake();
+                  Apply();
                   return true;
+              }
+
+              // "আওয়াজ কমাও / বাড়াও", "আস্তে বলো / জোরে বলো": change the speaker volume (saved) and show it
+              void SetChatMessage(const char* role, const char* content) override {
+                  SpiLcdDisplay::SetChatMessage(role, content);
+                  if (!role || !content || strcmp(role, "user") != 0) return;
+                  int dir = VolumeWord(content);
+                  if (dir == 0) return;
+                  auto codec = Board::GetInstance().GetAudioCodec();
+                  if (!codec) return;
+                  int v = codec->output_volume() + dir * 20;
+                  if (v > 100) v = 100;
+                  if (v < 10) v = 10;
+                  codec->SetOutputVolume(v);
+                  DisplayLockGuard lock(this);
+                  if (!vol_) return;
+                  char buf[24];
+                  snprintf(buf, sizeof(buf), "VOL %d%%", v);
+                  lv_label_set_text(vol_, buf);
+                  lv_obj_remove_flag(vol_, LV_OBJ_FLAG_HIDDEN);
+                  lv_timer_t* hide = lv_timer_create(HideVolCb, 2500, this);
+                  lv_timer_set_repeat_count(hide, 1);
               }
 
               void SetStatus(const char* status) override {
@@ -128,6 +160,7 @@ jobs:
                   speaking_ = Has(status, "peak");
                   if (listening_ || speaking_) { Wake(); gx_ = 0; gy_ = 0; }
                   if (!speaking_) { talk_ = 0; playing_ = false; }
+                  if (!listening_ && !speaking_) shape_ = 0;
                   Apply();
               }
 
@@ -153,6 +186,73 @@ jobs:
               int ww_ = 0;            // seconds since the wake word was last restarted
               int open_ = 100;
               int gx_ = 0, gy_ = 0, talk_ = 0;
+              lv_obj_t* brow_[2] = {nullptr, nullptr};     // eyebrows (lines)
+              lv_obj_t* heartV_[2] = {nullptr, nullptr};   // heart: lower V
+              lv_obj_t* heartA_[2] = {nullptr, nullptr};   // heart: left round top
+              lv_obj_t* heartB_[2] = {nullptr, nullptr};   // heart: right round top
+              lv_obj_t* glass_[2] = {nullptr, nullptr};    // sunglasses
+              lv_obj_t* tear_ = nullptr;
+              lv_obj_t* bridge_ = nullptr;
+              lv_obj_t* wave_ = nullptr;                   // wavy mouth (confused)
+              lv_obj_t* vol_ = nullptr;
+              lv_point_precise_t browPts_[2][2] = {};
+              lv_point_precise_t heartPts_[2][3] = {};
+              lv_point_precise_t wavePts_[5] = {};
+
+              static int VolumeWord(const char* q) {
+                  bool vol = Has(q, "আওয়াজ") || Has(q, "আওয়াজ") || Has(q, "সাউন্ড") || Has(q, "ভলিউম") || Has(q, "শব্দ")
+                      || Has(q, "volume") || Has(q, "Volume") || Has(q, "sound");
+                  if (Has(q, "আস্তে বল") || Has(q, "আস্তে কথা")
+                      || (vol && (Has(q, "কমা") || Has(q, "কম কর") || Has(q, "আস্তে") || Has(q, "ছোট")))) return -1;
+                  if (Has(q, "জোরে বল") || Has(q, "জোরে কথা")
+                      || (vol && (Has(q, "বাড়া") || Has(q, "বাড়া") || Has(q, "বেশি") || Has(q, "জোরে") || Has(q, "বড়") || Has(q, "বড়")))) return 1;
+                  return 0;
+              }
+
+              static void HideVolCb(lv_timer_t* t) {
+                  auto* self = static_cast<OptiEyesDisplay*>(lv_timer_get_user_data(t));
+                  if (self && self->vol_) lv_obj_add_flag(self->vol_, LV_OBJ_FLAG_HIDDEN);
+              }
+
+              // a straight or bent line in screen pixels (0..239)
+              lv_obj_t* MakeLine() {
+                  lv_obj_t* l = lv_line_create(face_);
+                  lv_obj_remove_flag(l, LV_OBJ_FLAG_SCROLLABLE);
+                  lv_obj_set_style_line_rounded(l, true, 0);
+                  lv_obj_set_pos(l, 0, 0);
+                  lv_obj_set_size(l, 240, 240);
+                  lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
+                  return l;
+              }
+
+              static void Line(lv_obj_t* l, lv_point_precise_t* pts, int n, uint32_t c, int w) {
+                  lv_line_set_points(l, pts, n);
+                  lv_obj_set_style_line_width(l, w, 0);
+                  lv_obj_set_style_line_color(l, lv_color_hex(c), 0);
+                  lv_obj_set_style_line_opa(l, LV_OPA_COVER, 0);
+                  lv_obj_remove_flag(l, LV_OBJ_FLAG_HIDDEN);
+              }
+
+              // eyebrow from (x1,y1) to (x2,y2), screen pixels
+              void Brow(int i, int x1, int y1, int x2, int y2, uint32_t c, int w) {
+                  browPts_[i][0].x = x1; browPts_[i][0].y = y1;
+                  browPts_[i][1].x = x2; browPts_[i][1].y = y2;
+                  Line(brow_[i], browPts_[i], 2, c, w);
+              }
+
+              // a rounded box (sunglasses lens)
+              static void Box(lv_obj_t* o, int w, int h, int x, int y, uint32_t fill, uint32_t border, int bw) {
+                  lv_obj_set_size(o, w, h);
+                  lv_obj_set_style_radius(o, 14, 0);
+                  lv_obj_set_style_bg_color(o, lv_color_hex(fill), 0);
+                  lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+                  lv_obj_set_style_border_width(o, bw, 0);
+                  lv_obj_set_style_border_color(o, lv_color_hex(border), 0);
+                  lv_obj_set_style_border_opa(o, LV_OPA_COVER, 0);
+                  lv_obj_set_style_border_side(o, LV_BORDER_SIDE_FULL, 0);
+                  lv_obj_align(o, LV_ALIGN_CENTER, x, y);
+                  lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+              }
 
               static bool Has(const char* a, const char* b) { return strstr(a, b) != nullptr; }
 
@@ -221,45 +321,55 @@ jobs:
               }
 
               // call with the display locked (or from an LVGL timer)
+              // shapes: 0 normal, 1 happy, 2 sad, 3 angry, 4 surprised, 5 thinking, 6 sleepy, 7 love, 8 laugh,
+              //         9 wink, 10 confused, 11 cool. Each one has its own eyes, brows and mouth, not only a colour.
               void Apply() {
                   if (!face_) return;
                   int shape = asleep_ ? 6 : shape_;
                   int d = 64, bw = 9, dx = 48, dy = -18, my = 40;
                   uint32_t c = listening_ ? 0xFFB52E : ORANGE;
-                  // eye kinds: 0 ring, 1 happy arc (top half), 2 closed line
+                  // eye kinds: 0 ring, 1 happy arc (^), 2 closed line, 3 heart, 4 sunglasses
                   int k0 = 0, k1 = 0, d1 = 0;
-                  int mouth = 1;   // 0 none, 1 smile, 2 frown, 3 open (talk), 4 big open (laugh), 5 "o", 6 flat
-                  bool blush = false;
+                  int px = 0, py = 0, pd = 0;   // pupil offset / size (0 = small shine dot)
+                  int mouth = 1;   // 0 none, 1 smile, 2 frown, 3 talk, 4 big laugh, 5 "o", 6 flat, 7 "D" smile, 8 wavy, 9 smirk
+                  bool blush = false, tear = false, ask = false;
+                  int brow = 0;    // 0 none, 1 sad, 2 angry, 3 raised, 4 one raised (thinking), 5 confused
                   switch (shape) {
-                      case 1: k0 = k1 = 1; break;                                       // happy
-                      case 2: c = 0x5B8CFF; mouth = 2; dy = -12; d = 58; break;          // sad
-                      case 3: c = 0xFF4A3D; mouth = 6; d = 56; break;                    // angry
-                      case 4: d = 74; mouth = 5; break;                                  // surprised
-                      case 5: mouth = 0; break;                                          // thinking
-                      case 6: k0 = k1 = 2; mouth = 0; break;                             // sleepy
-                      case 7: c = 0xFF5FA2; blush = true; break;                         // love
-                      case 8: k0 = k1 = 1; mouth = 4; break;                             // laugh
-                      case 9: k1 = 1; break;                                             // wink
-                      case 10: d1 = 42; mouth = 6; break;                                // confused
-                      case 11: c = 0xFFC400; k0 = k1 = 1; break;                         // cool / good news
+                      case 1: blush = true; mouth = 7; break;                                        // happy
+                      case 2: c = 0x5B8CFF; mouth = 2; dy = -12; d = 54; brow = 1; tear = true; py = 6; break;   // sad
+                      case 3: c = 0xFF4A3D; mouth = 2; d = 50; dy = -12; brow = 2; pd = 12; break;    // angry
+                      case 4: d = 76; mouth = 5; brow = 3; pd = 18; break;                            // surprised
+                      case 5: mouth = 6; brow = 4; px = 12; py = -12; pd = 15; break;                 // thinking
+                      case 6: k0 = k1 = 2; mouth = 6; break;                                          // sleepy
+                      case 7: k0 = k1 = 3; c = 0xFF5FA2; blush = true; break;                         // love
+                      case 8: k0 = k1 = 1; mouth = 4; break;                                          // laugh
+                      case 9: k1 = 1; break;                                                          // wink
+                      case 10: d1 = 40; mouth = 8; brow = 5; ask = true; break;                       // confused
+                      case 11: k0 = k1 = 4; c = 0xFFC400; mouth = 9; break;                           // cool
                       default: break;
                   }
                   if (listening_ && shape == 0) d = 70;
-                  if (speaking_ && playing_) mouth = 3;
-                  if (blink_) { k0 = k1 = 2; }
+                  if (speaking_ && playing_ && shape != 8) mouth = 3;
+                  if (blink_ && k0 == 0 && k1 == 0) { k0 = k1 = 2; }
                   for (int i = 0; i < 2; i++) {
                       int ex = (i == 0 ? -dx : dx);
+                      int sx = 120 + ex, sy = 120 + dy;   // eye centre in screen pixels
                       int di = (i == 1 && d1) ? d1 : d;
                       int kind = i == 0 ? k0 : k1;
                       int h = di * open_ / 100;
                       if (h < bw * 2 + 2) h = bw * 2 + 2;
                       if (kind != 1) Hide(arcEye_[i]);
+                      if (kind != 3) { Hide(heartV_[i]); Hide(heartA_[i]); Hide(heartB_[i]); }
+                      if (kind != 4) Hide(glass_[i]);
                       if (kind == 0) {
                           Shape(eye_[i], di, h, ex, dy, c, bw, LV_BORDER_SIDE_FULL, false);
                           if (open_ >= 100) {
                               Shape(glow_[i], di + 16, di + 16, ex, dy, c, 5, LV_BORDER_SIDE_FULL, false, LV_OPA_30);
-                              int sd = di / 6;
-                              Shape(dot_[i], sd, sd, ex - di / 9 + gx_, dy - di / 9 + gy_, 0xFFF4E0, 0, LV_BORDER_SIDE_FULL, true);
+                              int sd = pd ? pd : di / 6;
+                              int ox = pd ? px : (-di / 9 + gx_);
+                              int oy = pd ? py : (-di / 9 + gy_ + py);
+                              if (shape == 3) ox = (i == 0 ? 5 : -5);   // angry: pupils look inward
+                              Shape(dot_[i], sd, sd, ex + ox, dy + oy, 0xFFF4E0, 0, LV_BORDER_SIDE_FULL, true);
                           } else {
                               Hide(glow_[i]);
                               Hide(dot_[i]);
@@ -269,30 +379,71 @@ jobs:
                           Arc(arcEye_[i], di, ex, dy + di / 4, 200, 340, c, bw);
                           Hide(glow_[i]);
                           Hide(dot_[i]);
-                      } else {
-                          Shape(eye_[i], di, bw, ex, dy, c, 0, LV_BORDER_SIDE_FULL, true);
+                      } else if (kind == 2) {
+                          Shape(eye_[i], di - 10, bw, ex, dy + 6, c, 0, LV_BORDER_SIDE_FULL, true);
                           Hide(glow_[i]);
                           Hide(dot_[i]);
+                      } else if (kind == 3) {
+                          Hide(eye_[i]); Hide(glow_[i]); Hide(dot_[i]);
+                          int s = 26;
+                          Shape(heartA_[i], s + 4, s + 4, ex - s / 2, dy - 6, c, 0, LV_BORDER_SIDE_FULL, true);
+                          Shape(heartB_[i], s + 4, s + 4, ex + s / 2, dy - 6, c, 0, LV_BORDER_SIDE_FULL, true);
+                          heartPts_[i][0].x = sx - s + 2; heartPts_[i][0].y = sy - 2;
+                          heartPts_[i][1].x = sx;         heartPts_[i][1].y = sy + s;
+                          heartPts_[i][2].x = sx + s - 2; heartPts_[i][2].y = sy - 2;
+                          Line(heartV_[i], heartPts_[i], 3, c, 16);
+                      } else {
+                          Hide(eye_[i]); Hide(glow_[i]); Hide(dot_[i]);
+                          Box(glass_[i], 74, 46, ex, dy, 0x161616, c, 5);
                       }
-                      if (blush) Shape(blush_[i], 30, 12, (i == 0 ? -dx - 12 : dx + 12), dy + 44, 0xFF5FA2, 0, LV_BORDER_SIDE_FULL, true, LV_OPA_50);
+                      if (blush) Shape(blush_[i], 30, 12, (i == 0 ? -dx - 12 : dx + 12), dy + 46, 0xFF5FA2, 0, LV_BORDER_SIDE_FULL, true, LV_OPA_50);
                       else Hide(blush_[i]);
+
+                      // eyebrows (screen pixels): x from the outer side to the inner side
+                      int o = (i == 0 ? -1 : 1);       // -1 left eye, +1 right eye
+                      int top = sy - di / 2 - 14;
+                      switch (brow) {
+                          case 1: Brow(i, sx + o * 20, top + 8, sx - o * 16, top - 4, c, 8); break;     // sad: inner end up
+                          case 2: Brow(i, sx + o * 22, top - 6, sx - o * 18, top + 8, c, 10); break;    // angry: inner end down
+                          case 3: Brow(i, sx - 16, top - 8, sx + 16, top - 8, c, 8); break;             // surprised: raised
+                          case 4: if (i == 1) Brow(i, sx - 18, top - 2, sx + 18, top - 10, c, 8);       // thinking: one up
+                                  else Brow(i, sx - 16, top + 4, sx + 16, top + 4, c, 8); break;
+                          case 5: if (i == 0) Brow(i, sx - 18, top + 2, sx + 16, top - 6, c, 8);        // confused: one
+                                  else Hide(brow_[i]); break;
+                          default: Hide(brow_[i]); break;
+                      }
                   }
-                  if (mouth == 1 || mouth == 2) Hide(mouth_);
+                  if (k0 == 4) Shape(bridge_, 26, 7, 0, dy - 8, c, 0, LV_BORDER_SIDE_FULL, true);
+                  else Hide(bridge_);
+                  if (tear && open_ >= 100) Shape(tear_, 13, 20, -dx + 18, dy + 44, 0x7FB2FF, 0, LV_BORDER_SIDE_FULL, true);
+                  else Hide(tear_);
+
+                  if (mouth == 1 || mouth == 2 || mouth == 7 || mouth == 9) Hide(mouth_);
                   else Hide(arcMouth_);
+                  if (mouth != 8) Hide(wave_);
                   switch (mouth) {
-                      case 1: Arc(arcMouth_, 86, 0, my - 22, 35, 145, c, 7); break;        // smile
-                      case 2: Arc(arcMouth_, 70, 0, my + 44, 215, 325, c, 7); break;       // frown
+                      case 1: Arc(arcMouth_, 86, 0, my - 22, 35, 145, c, 7); break;                  // smile
+                      case 2: Arc(arcMouth_, 70, 0, my + 44, 215, 325, c, 7); break;                 // frown
                       case 3: { int mh = (talk_ % 3 == 0) ? 8 : ((talk_ % 3 == 1) ? 26 : 16);
                                 Shape(mouth_, 46, mh, 0, my + 14, c, 0, LV_BORDER_SIDE_FULL, true); break; }
-                      case 4: Shape(mouth_, 60, (talk_ % 2) ? 30 : 38, 0, my + 14, c, 0, LV_BORDER_SIDE_FULL, true); break;
-                      case 5: Shape(mouth_, 26, 26, 0, my + 14, c, 6, LV_BORDER_SIDE_FULL, false); break;
-                      case 6: Shape(mouth_, 46, 7, 0, my + 16, c, 0, LV_BORDER_SIDE_FULL, true); break;
+                      case 4: Shape(mouth_, 64, (talk_ % 2) ? 32 : 40, 0, my + 14, c, 0, LV_BORDER_SIDE_FULL, true); break;
+                      case 5: Shape(mouth_, 28, 28, 0, my + 14, c, 6, LV_BORDER_SIDE_FULL, false); break;
+                      case 6: Shape(mouth_, 40, 7, -6, my + 16, c, 0, LV_BORDER_SIDE_FULL, true); break;
+                      case 7: Arc(arcMouth_, 60, 0, my - 4, 0, 180, c, 30); break;                   // happy "D"
+                      case 8: {                                                                       // wavy
+                          int y = 120 + my + 14;
+                          const int xs[5] = {96, 108, 120, 132, 144};
+                          for (int k = 0; k < 5; k++) { wavePts_[k].x = xs[k]; wavePts_[k].y = y + ((k % 2) ? -6 : 6); }
+                          Hide(mouth_);
+                          Line(wave_, wavePts_, 5, c, 6);
+                          break; }
+                      case 9: Arc(arcMouth_, 60, 12, my - 14, 20, 120, c, 7); break;                 // smirk
                       default: Hide(mouth_); break;
                   }
 
-                  if (asleep_) Mark("Z z z", 0x8A7A66, 64, -70);
-                  else if (shape == 10) Mark("?", 0xFFC400, 0, -84);
-                  else if (shape == 5) Mark((talk_ % 3 == 0) ? "." : ((talk_ % 3 == 1) ? ". ." : ". . ."), c, 0, my + 12);
+                  if (asleep_ || shape == 6) Mark("Z z z", 0x8A7A66, 64, -70);
+                  else if (ask) Mark("?", 0xFFC400, 64, -78);
+                  else if (shape == 5) Mark((talk_ % 3 == 0) ? "." : ((talk_ % 3 == 1) ? ". ." : ". . ."), c, 40, my + 12);
                   else Hide(mark_);
 
                   if (clock_) {
@@ -318,7 +469,7 @@ jobs:
                   auto* self = Self(t);
                   if (!self || !self->face_ || self->asleep_ || self->open_ < 100) return;
                   int s = self->shape_;
-                  if (s == 1 || s == 6 || s == 8 || s == 9 || s == 11) return;
+                  if (s == 6 || s == 7 || s == 8 || s == 9 || s == 11) return;
                   self->blink_ = true;
                   self->Apply();
                   lv_timer_t* open = lv_timer_create(OpenCb, 140, self);
