@@ -408,10 +408,22 @@ jobs:
                           case 1: Brow(i, sx + o * 20, top + 8, sx - o * 16, top - 4, c, 8); break;     // sad: inner end up
                           case 2: Brow(i, sx + o * 22, top - 6, sx - o * 18, top + 8, c, 10); break;    // angry: inner end down
                           case 3: Brow(i, sx - 16, top - 8, sx + 16, top - 8, c, 8); break;             // surprised: raised
-                          case 4: if (i == 1) Brow(i, sx - 18, top - 2, sx + 18, top - 10, c, 8);       // thinking: one up
-                                  else Brow(i, sx - 16, top + 4, sx + 16, top + 4, c, 8); break;
-                          case 5: if (i == 0) Brow(i, sx - 18, top + 2, sx + 16, top - 6, c, 8);        // confused: one
-                                  else Hide(brow_[i]); break;
+                          case 4: {                                                                     // thinking: one up
+                              if (i == 1) {
+                                  Brow(i, sx - 18, top - 2, sx + 18, top - 10, c, 8);
+                              } else {
+                                  Brow(i, sx - 16, top + 4, sx + 16, top + 4, c, 8);
+                              }
+                              break;
+                          }
+                          case 5: {                                                                     // confused: one
+                              if (i == 0) {
+                                  Brow(i, sx - 18, top + 2, sx + 16, top - 6, c, 8);
+                              } else {
+                                  Hide(brow_[i]);
+                              }
+                              break;
+                          }
                           default: Hide(brow_[i]); break;
                       }
                   }
