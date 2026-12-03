@@ -770,7 +770,7 @@ jobs:
           grep -q "^CONFIG_USE_AFE_WAKE_WORD=y" sdkconfig
           grep -q "^CONFIG_SR_WN_WN9_JARVIS_TTS=y" sdkconfig
           ! grep -q "^CONFIG_SR_MN_EN_MULTINET" sdkconfig
-          ls build/srmodels/ 2>/dev/null; find build -name "srmodels.bin" -exec ls -la {} \;
+          find build -name "srmodels.bin" -exec ls -la {} \; || true
           rm -f build/merged-binary.bin
           idf.py merge-bin
           ls -la build/merged-binary.bin
