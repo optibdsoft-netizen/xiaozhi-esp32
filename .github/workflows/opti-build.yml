@@ -218,6 +218,7 @@ jobs:
                   return Has(q, "চুপ") || Has(q, "ঘুমাও") || Has(q, "ঘুমিয়ে পড়") || Has(q, "ঘুমিয়ে পড়")
                       || Has(q, "থামো") || Has(q, "থামেন") || Has(q, "এখন না") || Has(q, "আর কথা বল")
                       || Has(q, "বিদায়") || Has(q, "বিদায়") || Has(q, "আল্লাহ হাফেজ") || Has(q, "আল্লাহ হাফিজ")
+                      || Has(q, "বিরক্ত কর") || Has(q, "বিরক্ত কোর") || Has(q, "বিরক্ত করবে না") || Has(q, "ডিস্টার্ব")
                       || Has(q, "be quiet") || Has(q, "Be quiet") || Has(q, "goodbye") || Has(q, "Goodbye");
               }
               lv_point_precise_t browPts_[2][2] = {};
@@ -714,6 +715,13 @@ jobs:
           CONFIG_CUSTOM_WAKE_WORD_THRESHOLD=10
           CONFIG_SR_MN_EN_MULTINET7_QUANT=y
           EOF
+          # fewer log lines on USB (a PC that does not read them slowed the robot's ears)
+          sed -i '/^CONFIG_LOG_DEFAULT_LEVEL/d;/^# CONFIG_LOG_DEFAULT_LEVEL/d' sdkconfig
+          printf 'CONFIG_LOG_DEFAULT_LEVEL_WARN=y\nCONFIG_LOG_DEFAULT_LEVEL=2\n' >> sdkconfig
+          # noise suppression on the microphone (battery / room noise) - "Hi OPTI" hears better
+          sed -i 's/afe_config->ns_init = false;/afe_config->ns_init = true;/' main/audio/engines/afe_audio_engine.cc
+          sed -i 's/NS: off, feed/NS: on, feed/' main/audio/engines/afe_audio_engine.cc
+          grep -n "ns_init" main/audio/engines/afe_audio_engine.cc
           idf.py build
           grep -E "WAKE_WORD|SR_MN_EN|SR_MN_CN|SR_WN_" sdkconfig | grep -v "^#" || true
           grep -q "^CONFIG_USE_CUSTOM_WAKE_WORD=y" sdkconfig
