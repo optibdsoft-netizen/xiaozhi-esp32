@@ -49,6 +49,7 @@ jobs:
           #include <cstdio>
           #include <cstdlib>
           #include <ctime>
+          #include <esp_system.h>
 
           // OPTI face like the app mascot: black visor, two glowing orange ring eyes with a white shine dot,
           // and an orange smile. Eyes open at start, blink, look around; the mouth talks; 11 moods from the AI;
@@ -132,6 +133,10 @@ jobs:
               void SetChatMessage(const char* role, const char* content) override {
                   SpiLcdDisplay::SetChatMessage(role, content);
                   if (!role || !content || strcmp(role, "user") != 0) return;
+                  if (QuietWord(content) || Has(content, "OPTI_NOTIFY")) {
+                      quiet_ = true;          // after this answer: back to waiting for "Hi OPTI"
+                      quietSpoke_ = false;
+                  }
                   int dir = VolumeWord(content);
                   if (dir == 0) return;
                   auto codec = Board::GetInstance().GetAudioCodec();
@@ -162,7 +167,13 @@ jobs:
                   speaking_ = Has(status, "peak");
                   if (listening_ || speaking_) { Wake(); gx_ = 0; gy_ = 0; }
                   if (!speaking_) { talk_ = 0; playing_ = false; }
-                  if (!listening_ && !speaking_) shape_ = 0;
+                  if (!listening_ && !speaking_) { shape_ = 0; quiet_ = false; quietSpoke_ = false; }
+                  if (quiet_ && speaking_) quietSpoke_ = true;
+                  if (quiet_ && quietSpoke_ && listening_ && !speaking_) {
+                      quiet_ = false;
+                      quietSpoke_ = false;
+                      Application::GetInstance().ToggleChatState();   // listening -> close -> idle ("Hi OPTI" only)
+                  }
                   Apply();
               }
 
@@ -197,6 +208,18 @@ jobs:
               lv_obj_t* bridge_ = nullptr;
               lv_obj_t* wave_ = nullptr;                   // wavy mouth (confused)
               lv_obj_t* vol_ = nullptr;
+              bool helloDone_ = false;   // the greeting was asked for since power on
+              int helloWait_ = 0;
+              bool quiet_ = false;       // "চুপ থাকো" or a news talk: stop listening after this answer
+              bool quietSpoke_ = false;
+
+              static bool QuietWord(const char* q) {
+                  if (!q || strlen(q) > 120) return false;   // a long sentence is a real question
+                  return Has(q, "চুপ") || Has(q, "ঘুমাও") || Has(q, "ঘুমিয়ে পড়") || Has(q, "ঘুমিয়ে পড়")
+                      || Has(q, "থামো") || Has(q, "থামেন") || Has(q, "এখন না") || Has(q, "আর কথা বল")
+                      || Has(q, "বিদায়") || Has(q, "বিদায়") || Has(q, "আল্লাহ হাফেজ") || Has(q, "আল্লাহ হাফিজ")
+                      || Has(q, "be quiet") || Has(q, "Be quiet") || Has(q, "goodbye") || Has(q, "Goodbye");
+              }
               lv_point_precise_t browPts_[2][2] = {};
               lv_point_precise_t heartPts_[2][3] = {};
               lv_point_precise_t wavePts_[5] = {};
@@ -542,6 +565,20 @@ jobs:
               static void IdleCb(lv_timer_t* t) {
                   auto* self = Self(t);
                   if (!self || !self->face_) return;
+                  // switched on (or a new Wi-Fi saved): greet once with "OPTI_HELLO" - the ERP says salam, who
+                  // OPTI is and anything waiting. That first talk also gets "Hi OPTI" listening.
+                  {
+                      auto st = Application::GetInstance().GetDeviceState();
+                      if (st == kDeviceStateWifiConfiguring) {
+                          self->helloDone_ = false;
+                          self->helloWait_ = 0;
+                      } else if (!self->helloDone_ && st == kDeviceStateIdle) {
+                          if (++self->helloWait_ >= 3) {
+                              self->helloDone_ = true;
+                              Application::GetInstance().WakeWordInvoke("OPTI_HELLO");
+                          }
+                      }
+                  }
                   if (self->listening_ || self->speaking_) { self->idle_ = 0; self->ww_ = 0; return; }
                   if (!self->asleep_ && ++self->idle_ >= 300) {
                       self->asleep_ = true;
