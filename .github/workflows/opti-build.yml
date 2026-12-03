@@ -50,6 +50,10 @@ jobs:
           #include <cstdlib>
           #include <ctime>
           #include <esp_system.h>
+          #include <esp_attr.h>
+
+          // set just before a quiet restart (long sleep): the next start does not greet
+          RTC_NOINIT_ATTR static uint32_t opti_quiet_boot;
 
           // OPTI face like the app mascot: black visor, two glowing orange ring eyes with a white shine dot,
           // and an orange smile. Eyes open at start, blink, look around; the mouth talks; 11 moods from the AI;
@@ -209,6 +213,7 @@ jobs:
               lv_obj_t* wave_ = nullptr;                   // wavy mouth (confused)
               lv_obj_t* vol_ = nullptr;
               bool helloDone_ = false;   // the greeting was asked for since power on
+              bool wifiSetup_ = false;   // was in the Wi-Fi hotspot setup since power on
               int helloWait_ = 0;
               bool quiet_ = false;       // "চুপ থাকো" or a news talk: stop listening after this answer
               bool quietSpoke_ = false;
@@ -571,16 +576,30 @@ jobs:
                   {
                       auto st = Application::GetInstance().GetDeviceState();
                       if (st == kDeviceStateWifiConfiguring) {
-                          self->helloDone_ = false;
+                          // a new Wi-Fi is being saved: after it connects, restart once - "Hi OPTI" only starts
+                          // listening after a fresh start (the greeting then comes after the restart)
+                          self->wifiSetup_ = true;
                           self->helloWait_ = 0;
+                      } else if (self->wifiSetup_ && st == kDeviceStateIdle) {
+                          if (++self->helloWait_ >= 4) esp_restart();
                       } else if (!self->helloDone_ && st == kDeviceStateIdle) {
                           if (++self->helloWait_ >= 3) {
                               self->helloDone_ = true;
-                              Application::GetInstance().WakeWordInvoke("OPTI_HELLO");
+                              if (opti_quiet_boot == 0x51E7B007u) {
+                                  opti_quiet_boot = 0;        // woke from a quiet restart: no greeting
+                              } else {
+                                  Application::GetInstance().WakeWordInvoke("OPTI_HELLO");
+                              }
                           }
                       }
                   }
                   if (self->listening_ || self->speaking_) { self->idle_ = 0; self->ww_ = 0; return; }
+                  // "Hi OPTI" stops hearing after a long quiet time (seen after ~35 min): every 20 quiet minutes
+                  // restart silently (about 5 s, no greeting) so the ears are always fresh
+                  if (Application::GetInstance().GetDeviceState() == kDeviceStateIdle && ++self->ww_ >= 1200) {
+                      opti_quiet_boot = 0x51E7B007u;
+                      esp_restart();
+                  }
                   if (!self->asleep_ && ++self->idle_ >= 300) {
                       self->asleep_ = true;
                       self->shape_ = 0;
@@ -718,10 +737,7 @@ jobs:
           # fewer log lines on USB (a PC that does not read them slowed the robot's ears)
           sed -i '/^CONFIG_LOG_DEFAULT_LEVEL/d;/^# CONFIG_LOG_DEFAULT_LEVEL/d' sdkconfig
           printf 'CONFIG_LOG_DEFAULT_LEVEL_WARN=y\nCONFIG_LOG_DEFAULT_LEVEL=2\n' >> sdkconfig
-          # noise suppression on the microphone (battery / room noise) - "Hi OPTI" hears better
-          sed -i 's/afe_config->ns_init = false;/afe_config->ns_init = true;/' main/audio/engines/afe_audio_engine.cc
-          sed -i 's/NS: off, feed/NS: on, feed/' main/audio/engines/afe_audio_engine.cc
-          grep -n "ns_init" main/audio/engines/afe_audio_engine.cc
+          # v19: noise suppression stays OFF (v17 had it on; "Hi OPTI" stopped working after some minutes)
           idf.py build
           grep -E "WAKE_WORD|SR_MN_EN|SR_MN_CN|SR_WN_" sdkconfig | grep -v "^#" || true
           grep -q "^CONFIG_USE_CUSTOM_WAKE_WORD=y" sdkconfig
