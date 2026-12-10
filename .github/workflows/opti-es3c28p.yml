@@ -359,7 +359,7 @@ jobs:
                   mouth_ = MakePart();
                   arcMouth_ = MakeArc();
                   clock_ = lv_label_create(face_);
-                  lv_obj_set_style_text_color(clock_, lv_color_hex(0x3F6E8C), 0);
+                  lv_obj_set_style_text_color(clock_, lv_color_hex(0x6B5A48), 0);
                   lv_label_set_text(clock_, "");
                   lv_obj_align(clock_, LV_ALIGN_BOTTOM_MID, 0, -16);
                   mark_ = lv_label_create(face_);
@@ -465,7 +465,7 @@ jobs:
               }
 
           private:
-              static constexpr uint32_t ORANGE = 0x3AA8FF;   // OPTI blue (name kept)
+              static constexpr uint32_t ORANGE = 0xFF8A1E;   // OPTI orange (main colour)
               lv_obj_t* face_ = nullptr;
               lv_obj_t* eye_[2] = {nullptr, nullptr};
               lv_obj_t* dot_[2] = {nullptr, nullptr};
@@ -664,7 +664,7 @@ jobs:
                   if (!face_) return;
                   int shape = asleep_ ? 6 : shape_;
                   int d = 84, bw = 12, dx = 66, dy = -18, my = 50;
-                  uint32_t c = listening_ ? 0x8ED8FF : ORANGE;
+                  uint32_t c = listening_ ? 0xFFB52E : ORANGE;
                   // eye kinds: 0 ring, 1 happy arc (^), 2 closed line, 3 heart, 4 sunglasses
                   int k0 = 0, k1 = 0, d1 = 0;
                   int px = 0, py = 0, pd = 0;   // pupil offset / size (0 = small shine dot)
@@ -686,7 +686,6 @@ jobs:
                       default: break;
                   }
                   if (listening_ && shape == 0) d = 92;
-                  if (!listening_ && shape == 0) { k0 = k1 = 1; }   // waiting: happy arc eyes (^ ^) like the design
                   if (speaking_ && playing_ && shape != 8) mouth = 3;
                   if (blink_ && k0 == 0 && k1 == 0) { k0 = k1 = 2; }
                   for (int i = 0; i < 2; i++) {
@@ -1034,6 +1033,13 @@ jobs:
           grep -n "320, 240\|160 + ex\|136, 148\|OPTI_ARM_TX_PIN" $f
           grep -q "160 + ex" $f
           grep -q "OPTI_ARM_TX_PIN" $f
+
+      - name: Start-up hint says "Hi OPTI" (the word the owner uses; it sounds like the built-in "Hi ESP")
+        shell: bash
+        run: |
+          f=main/application.cc
+          sed -i 's/message.replace(placeholder, 2, words);/message.replace(placeholder, 2, std::string("Hi OPTI"));/' $f
+          grep -n 'std::string("Hi OPTI")' $f
 
       - name: Settings (our server, logs on USB)
         shell: bash
