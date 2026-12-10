@@ -59,7 +59,7 @@ jobs:
           #define DISPLAY_WIDTH   320
           #define DISPLAY_HEIGHT  240
           #define DISPLAY_SWAP_XY  true
-          #define DISPLAY_MIRROR_X true
+          #define DISPLAY_MIRROR_X false
           #define DISPLAY_MIRROR_Y false
           #define DISPLAY_INVERT_COLOR true
           #define DISPLAY_RGB_ORDER LCD_RGB_ELEMENT_ORDER_BGR
@@ -96,6 +96,7 @@ jobs:
           #include "esp_lcd_ili9341.h"
           #include <esp_log.h>
           #include <esp_timer.h>
+          #include <cstdlib>
           #include <freertos/FreeRTOS.h>
           #include <freertos/task.h>
 
@@ -103,23 +104,74 @@ jobs:
 
           static i2c_master_dev_handle_t s_touch = nullptr;
 
-          // tap anywhere on the screen = start / stop talking (same as the BOOT button)
+          // touch on the screen (FT6336G, read every 20 ms):
+          //  - one tap            = start / stop talking (same as the BOOT button)
+          //  - two quick taps     = a fun face (laugh, wink, love, surprise in turn)
+          //  - hold 1.5 s         = stop talking now and sleep (tap again to wake)
+          //  - slide up / down    = speaker volume up / down (along the short side of the screen)
+          static bool TouchRead(int& x, int& y) {
+              uint8_t reg = 0x02, b[5] = {0};
+              if (!s_touch || i2c_master_transmit_receive(s_touch, &reg, 1, b, 5, 50) != ESP_OK) return false;
+              int n = b[0] & 0x0F;
+              if (n < 1 || n > 2) return false;
+              x = ((b[1] & 0x0F) << 8) | b[2];
+              y = ((b[3] & 0x0F) << 8) | b[4];
+              return true;
+          }
+
           static void TouchTask(void*) {
-              bool was = false;
-              int64_t last = 0;
+              bool down = false, longDone = false, waitSecond = false;
+              int sx = 0, sy = 0, lx = 0, ly = 0;
+              int64_t t0 = 0, tapAt = 0, funUntil = 0;
+              int fun = 0;
+              const char* funs[4] = {"laughing", "winking", "loving", "surprised"};
               while (true) {
-                  vTaskDelay(pdMS_TO_TICKS(40));
-                  if (!s_touch) continue;
-                  uint8_t reg = 0x02, n = 0;
-                  if (i2c_master_transmit_receive(s_touch, &reg, 1, &n, 1, 50) != ESP_OK) continue;
-                  bool now = (n & 0x0F) > 0 && (n & 0x0F) <= 2;
-                  int64_t t = esp_timer_get_time();
-                  if (now && !was && t - last > 800000) {
-                      last = t;
-                      auto& app = Application::GetInstance();
+                  vTaskDelay(pdMS_TO_TICKS(20));
+                  int64_t now = esp_timer_get_time();
+                  auto* face = OptiEyesDisplay::instance_;
+                  auto& app = Application::GetInstance();
+                  if (funUntil && now > funUntil) {           // fun face back to normal
+                      funUntil = 0;
+                      if (face && app.GetDeviceState() == kDeviceStateIdle) face->SetEmotion("neutral");
+                  }
+                  if (waitSecond && !down && now - tapAt > 350000) {   // single tap
+                      waitSecond = false;
+                      if (face) face->TouchWake();
                       if (app.GetDeviceState() != kDeviceStateStarting) app.ToggleChatState();
                   }
-                  was = now;
+                  int x, y;
+                  bool on = TouchRead(x, y);
+                  if (on && !down) {                          // finger down
+                      down = true; longDone = false;
+                      sx = lx = x; sy = ly = y; t0 = now;
+                  } else if (on && down) {                    // finger held / moving
+                      lx = x; ly = y;
+                      int mx = abs(lx - sx), my = abs(ly - sy);
+                      if (!longDone && mx < 25 && my < 25 && now - t0 > 1500000) {
+                          longDone = true; waitSecond = false;
+                          auto st = app.GetDeviceState();
+                          if (st == kDeviceStateSpeaking) app.AbortSpeaking(kAbortReasonNone);
+                          if (st == kDeviceStateListening || st == kDeviceStateSpeaking) app.StopListening();
+                          if (face) face->TouchSleep();
+                      }
+                  } else if (!on && down) {                   // finger up
+                      down = false;
+                      if (longDone) continue;
+                      int dx = lx - sx, dy = ly - sy;
+                      if (abs(dx) > 45 && abs(dx) > abs(dy)) {        // slide along the short side
+                          if (face) face->TouchVolume(dx < 0 ? 1 : -1);
+                          continue;
+                      }
+                      if (abs(dy) > 45) continue;                      // slide along the long side: kept for later
+                      if (now - t0 > 600000) continue;
+                      if (waitSecond && now - tapAt < 350000) {        // second tap
+                          waitSecond = false;
+                          if (face) { face->TouchWake(); face->SetEmotion(funs[fun++ % 4]); }
+                          funUntil = now + 3000000;
+                      } else {
+                          waitSecond = true; tapAt = now;
+                      }
+                  }
               }
           }
 
@@ -200,7 +252,7 @@ jobs:
                       s_touch = nullptr;
                       return;
                   }
-                  xTaskCreate(TouchTask, "opti_touch", 3072, nullptr, 3, nullptr);
+                  xTaskCreate(TouchTask, "opti_touch", 4096, nullptr, 3, nullptr);
               }
 
               void InitializeButtons() {
@@ -307,7 +359,7 @@ jobs:
                   mouth_ = MakePart();
                   arcMouth_ = MakeArc();
                   clock_ = lv_label_create(face_);
-                  lv_obj_set_style_text_color(clock_, lv_color_hex(0x6B5A48), 0);
+                  lv_obj_set_style_text_color(clock_, lv_color_hex(0x3F6E8C), 0);
                   lv_label_set_text(clock_, "");
                   lv_obj_align(clock_, LV_ALIGN_BOTTOM_MID, 0, -16);
                   mark_ = lv_label_create(face_);
@@ -413,7 +465,7 @@ jobs:
               }
 
           private:
-              static constexpr uint32_t ORANGE = 0xFF8A1E;
+              static constexpr uint32_t ORANGE = 0x3AA8FF;   // OPTI blue (name kept)
               lv_obj_t* face_ = nullptr;
               lv_obj_t* eye_[2] = {nullptr, nullptr};
               lv_obj_t* dot_[2] = {nullptr, nullptr};
@@ -611,8 +663,8 @@ jobs:
               void Apply() {
                   if (!face_) return;
                   int shape = asleep_ ? 6 : shape_;
-                  int d = 64, bw = 9, dx = 48, dy = -18, my = 40;
-                  uint32_t c = listening_ ? 0xFFB52E : ORANGE;
+                  int d = 84, bw = 12, dx = 66, dy = -18, my = 50;
+                  uint32_t c = listening_ ? 0x8ED8FF : ORANGE;
                   // eye kinds: 0 ring, 1 happy arc (^), 2 closed line, 3 heart, 4 sunglasses
                   int k0 = 0, k1 = 0, d1 = 0;
                   int px = 0, py = 0, pd = 0;   // pupil offset / size (0 = small shine dot)
@@ -633,7 +685,8 @@ jobs:
                       case 11: k0 = k1 = 4; c = 0xFFC400; mouth = 9; break;                           // cool
                       default: break;
                   }
-                  if (listening_ && shape == 0) d = 70;
+                  if (listening_ && shape == 0) d = 92;
+                  if (!listening_ && shape == 0) { k0 = k1 = 1; }   // waiting: happy arc eyes (^ ^) like the design
                   if (speaking_ && playing_ && shape != 8) mouth = 3;
                   if (blink_ && k0 == 0 && k1 == 0) { k0 = k1 = 2; }
                   for (int i = 0; i < 2; i++) {
@@ -880,6 +933,37 @@ jobs:
               }
 
           public:
+              // ---- touch helpers (ES3C28P) ----
+              void TouchVolume(int dir) {
+                  auto codec = Board::GetInstance().GetAudioCodec();
+                  if (!codec) return;
+                  int v = codec->output_volume() + dir * 10;
+                  if (v > 100) v = 100;
+                  if (v < 10) v = 10;
+                  codec->SetOutputVolume(v);
+                  DisplayLockGuard lock(this);
+                  Wake();
+                  Apply();
+                  if (!vol_) return;
+                  char buf[24];
+                  snprintf(buf, sizeof(buf), "VOL %d%%", v);
+                  lv_label_set_text(vol_, buf);
+                  lv_obj_remove_flag(vol_, LV_OBJ_FLAG_HIDDEN);
+                  lv_timer_t* hide = lv_timer_create(HideVolCb, 2500, this);
+                  lv_timer_set_repeat_count(hide, 1);
+              }
+              void TouchWake() {
+                  DisplayLockGuard lock(this);
+                  Wake();
+                  Apply();
+              }
+              void TouchSleep() {
+                  DisplayLockGuard lock(this);
+                  asleep_ = true;
+                  shape_ = 0;
+                  gx_ = gy_ = 0;
+                  Apply();
+              }
               static inline OptiEyesDisplay* instance_ = nullptr;
               OptiEyesDisplay(esp_lcd_panel_io_handle_t io, esp_lcd_panel_handle_t panel, int w, int h,
                               int ox, int oy, bool mx, bool my, bool swap)
