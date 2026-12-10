@@ -100,6 +100,7 @@ jobs:
           #include <freertos/FreeRTOS.h>
           #include <freertos/task.h>
           #include <esp_sleep.h>
+          #include "assets/lang_config.h"
 
           #define TAG "OptiES3C28P"
 
@@ -121,12 +122,13 @@ jobs:
               esp_deep_sleep_start();
           }
 
-          // touch on the screen (FT6336G, read every 20 ms):
+          // touch on the screen (FT6336G, read every 20 ms; a short gap in the reading is not a lift):
           //  - one tap            = start / stop talking (same as the BOOT button)
-          //  - two quick taps     = a fun face (laugh, wink, love, surprise in turn)
-          //  - hold 1.5 s         = stop talking now and sleep (tap again to wake)
+          //  - two taps           = sleep  /  wake up (a short sound each time)
+          //  - three taps         = a fun face (laugh, wink, love, surprise in turn) + sound
+          //  - hold 1.5 s         = stop talking now and sleep
           //  - hold 6 s           = deep sleep ("off"): touch the screen again to switch on
-          //  - slide up / down    = speaker volume up / down (along the short side of the screen)
+          //  - slide up / down    = speaker volume up / down (with a click to hear the level)
           static bool TouchRead(int& x, int& y) {
               uint8_t reg = 0x02, b[5] = {0};
               if (!s_touch || i2c_master_transmit_receive(s_touch, &reg, 1, b, 5, 50) != ESP_OK) return false;
@@ -138,10 +140,9 @@ jobs:
           }
 
           static void TouchTask(void*) {
-              bool down = false, longDone = false, waitSecond = false;
-              int sx = 0, sy = 0, lx = 0, ly = 0;
-              int64_t t0 = 0, tapAt = 0, funUntil = 0;
-              int fun = 0;
+              bool down = false, longDone = false;
+              int sx = 0, sy = 0, lx = 0, ly = 0, offCount = 0, taps = 0, fun = 0;
+              int64_t t0 = 0, lastTap = 0, funUntil = 0;
               const char* funs[4] = {"laughing", "winking", "loving", "surprised"};
               while (true) {
                   vTaskDelay(pdMS_TO_TICKS(20));
@@ -152,13 +153,33 @@ jobs:
                       funUntil = 0;
                       if (face && app.GetDeviceState() == kDeviceStateIdle) face->SetEmotion("neutral");
                   }
-                  if (waitSecond && !down && now - tapAt > 350000) {   // single tap
-                      waitSecond = false;
-                      if (face) face->TouchWake();
-                      if (app.GetDeviceState() != kDeviceStateStarting) app.ToggleChatState();
+                  // taps are counted, then acted on 450 ms after the last one
+                  if (taps && !down && now - lastTap > 450000) {
+                      int n = taps;
+                      taps = 0;
+                      if (n == 1) {
+                          if (face) face->TouchWake();
+                          if (app.GetDeviceState() != kDeviceStateStarting) app.ToggleChatState();
+                      } else if (n == 2) {
+                          if (face && face->IsAsleep()) {
+                              face->TouchWake();
+                              app.PlaySound(Lang::Sounds::OGG_SUCCESS);
+                          } else {
+                              auto st = app.GetDeviceState();
+                              if (st == kDeviceStateSpeaking) app.AbortSpeaking(kAbortReasonNone);
+                              if (st == kDeviceStateListening || st == kDeviceStateSpeaking) app.StopListening();
+                              app.PlaySound(Lang::Sounds::OGG_VIBRATION);
+                              if (face) face->TouchSleep();
+                          }
+                      } else {
+                          if (face) { face->TouchWake(); face->SetEmotion(funs[fun++ % 4]); }
+                          app.PlaySound(Lang::Sounds::OGG_POPUP);
+                          funUntil = now + 3000000;
+                      }
                   }
                   int x, y;
                   bool on = TouchRead(x, y);
+                  if (on) offCount = 0; else offCount++;
                   if (on && !down) {                          // finger down
                       down = true; longDone = false;
                       sx = lx = x; sy = ly = y; t0 = now;
@@ -166,32 +187,30 @@ jobs:
                       lx = x; ly = y;
                       int mx = abs(lx - sx), my = abs(ly - sy);
                       if (!longDone && mx < 25 && my < 25 && now - t0 > 1500000) {
-                          longDone = true; waitSecond = false;
+                          longDone = true; taps = 0;
                           auto st = app.GetDeviceState();
                           if (st == kDeviceStateSpeaking) app.AbortSpeaking(kAbortReasonNone);
                           if (st == kDeviceStateListening || st == kDeviceStateSpeaking) app.StopListening();
+                          app.PlaySound(Lang::Sounds::OGG_VIBRATION);
                           if (face) face->TouchSleep();
                       }
                       if (longDone && mx < 25 && my < 25 && now - t0 > 6000000) {
                           OptiDeepSleep();
                       }
-                  } else if (!on && down) {                   // finger up
+                  } else if (!on && down && offCount >= 4) {  // finger really lifted (80 ms without touch)
                       down = false;
                       if (longDone) continue;
                       int dx = lx - sx, dy = ly - sy;
                       if (abs(dx) > 45 && abs(dx) > abs(dy)) {        // slide along the short side
+                          taps = 0;
                           if (face) face->TouchVolume(dx > 0 ? 1 : -1);
+                          app.PlaySound(Lang::Sounds::OGG_POPUP);
                           continue;
                       }
-                      if (abs(dy) > 45) continue;                      // slide along the long side: kept for later
-                      if (now - t0 > 600000) continue;
-                      if (waitSecond && now - tapAt < 350000) {        // second tap
-                          waitSecond = false;
-                          if (face) { face->TouchWake(); face->SetEmotion(funs[fun++ % 4]); }
-                          funUntil = now + 3000000;
-                      } else {
-                          waitSecond = true; tapAt = now;
-                      }
+                      if (abs(dy) > 45) { taps = 0; continue; }       // slide along the long side: kept for later
+                      if (now - t0 > 700000) continue;                // a slow press is not a tap
+                      taps++;
+                      lastTap = now;
                   }
               }
           }
@@ -1060,6 +1079,7 @@ jobs:
                   Wake();
                   Apply();
               }
+              bool IsAsleep() const { return asleep_; }
               void TouchSleep() {
                   DisplayLockGuard lock(this);
                   asleep_ = true;
