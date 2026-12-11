@@ -1,4 +1,5 @@
 name: OPTI robot firmware (ES3C28P 2.8in board)
+# build trigger v5 (2026-12-11)
 
 on:
   push:
