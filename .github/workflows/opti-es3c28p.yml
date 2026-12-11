@@ -87,6 +87,7 @@ jobs:
           #include "mcp_server.h"
           #include "wifi_board.h"
           #include "backlight.h"
+          #include "adc_battery_monitor.h"
 
           #include <driver/i2c_master.h>
           #include <driver/spi_common.h>
@@ -220,6 +221,7 @@ jobs:
               Button boot_button_;
               i2c_master_bus_handle_t i2c_bus_ = nullptr;
               LcdDisplay* display_ = nullptr;
+              AdcBatteryMonitor* battery_ = nullptr;   // battery on IO9 (200k / 200k divider)
 
               void InitializeI2c() {
                   i2c_master_bus_config_t cfg = {
@@ -324,6 +326,7 @@ jobs:
                   InitializeTouch();
                   InitializeButtons();
                   InitializeTools();
+                  battery_ = new AdcBatteryMonitor(ADC_UNIT_1, ADC_CHANNEL_8, 200000, 200000, GPIO_NUM_NC);
                   GetBacklight()->RestoreBrightness();
               }
 
@@ -335,6 +338,14 @@ jobs:
               }
 
               virtual Display* GetDisplay() override { return display_; }
+
+              virtual bool GetBatteryLevel(int& level, bool& charging, bool& discharging) override {
+                  if (!battery_) return false;
+                  charging = battery_->IsCharging();
+                  discharging = battery_->IsDischarging();
+                  level = battery_->GetBatteryLevel();
+                  return true;
+              }
 
               virtual Backlight* GetBacklight() override {
                   static PwmBacklight backlight(DISPLAY_BACKLIGHT_PIN, DISPLAY_BACKLIGHT_OUTPUT_INVERT);
@@ -627,7 +638,7 @@ jobs:
               static bool QuietWord(const char* q) {
                   if (!q || strlen(q) > 120) return false;   // a long sentence is a real question
                   return Has(q, "চুপ") || Has(q, "ঘুমাও") || Has(q, "ঘুমিয়ে পড়") || Has(q, "ঘুমিয়ে পড়")
-                      || Has(q, "থামো") || Has(q, "থামেন") || Has(q, "এখন না") || Has(q, "আর কথা বল")
+                      || Has(q, "থামো") || Has(q, "থামেন") || EkhonNa(q) || Has(q, "আর কথা বল")
                       || Has(q, "বিদায়") || Has(q, "বিদায়") || Has(q, "আল্লাহ হাফেজ") || Has(q, "আল্লাহ হাফিজ")
                       || Has(q, "বিরক্ত কর") || Has(q, "বিরক্ত কোর") || Has(q, "বিরক্ত করবে না") || Has(q, "ডিস্টার্ব")
                       || Has(q, "be quiet") || Has(q, "Be quiet") || Has(q, "goodbye") || Has(q, "Goodbye");
@@ -636,13 +647,25 @@ jobs:
               lv_point_precise_t heartPts_[2][3] = {};
               lv_point_precise_t wavePts_[5] = {};
 
+              // "এখন না" only as words: "এখন নামাজ…" / "এখন নাস্তা…" is a real sentence, not "be quiet"
+              static bool EkhonNa(const char* q) {
+                  const char* w = "এখন না";
+                  for (const char* p = strstr(q, w); p; p = strstr(p + 1, w)) {
+                      const unsigned char* n = (const unsigned char*)p + strlen(w);
+                      // the next letter must not be a Bangla letter or sign (U+0980..U+09FF = E0 A6/A7 xx)
+                      if (!(n[0] == 0xE0 && (n[1] == 0xA6 || n[1] == 0xA7))) return true;
+                  }
+                  return false;
+              }
+
               static int VolumeWord(const char* q) {
+                  if (!q || strlen(q) > 90) return 0;   // a long sentence is a question, not a volume request
                   bool vol = Has(q, "আওয়াজ") || Has(q, "আওয়াজ") || Has(q, "সাউন্ড") || Has(q, "ভলিউম") || Has(q, "শব্দ")
                       || Has(q, "volume") || Has(q, "Volume") || Has(q, "sound");
                   if (Has(q, "আস্তে বল") || Has(q, "আস্তে কথা")
-                      || (vol && (Has(q, "কমা") || Has(q, "কম কর") || Has(q, "আস্তে") || Has(q, "ছোট")))) return -1;
+                      || (vol && (Has(q, "কমা") || Has(q, "কম কর") || Has(q, "আস্তে কর") || Has(q, "ছোট কর")))) return -1;
                   if (Has(q, "জোরে বল") || Has(q, "জোরে কথা")
-                      || (vol && (Has(q, "বাড়া") || Has(q, "বাড়া") || Has(q, "বেশি") || Has(q, "জোরে") || Has(q, "বড়") || Has(q, "বড়")))) return 1;
+                      || (vol && (Has(q, "বাড়া") || Has(q, "বাড়া") || Has(q, "বেশি কর") || Has(q, "জোরে কর") || Has(q, "বড় কর") || Has(q, "বড় কর")))) return 1;
                   return 0;
               }
 
@@ -1164,12 +1187,21 @@ jobs:
           grep -n "opti_servo" $f
           test "$(grep -c "opti_servo" $f)" -ge 3
 
-      - name: Start-up hint says "Hi OPTI" (the word the owner uses; it sounds like the built-in "Hi ESP")
+      - name: OPTI screen v5 (status line, listening bars, money / order cards, yes-no hint, low battery, dim when asleep)
+        shell: bash
+        run: |
+          f=main/boards/lcdwiki-es3c35p/opti_eyes.h
+          cp .github/opti/opti_screen.h .github/opti/opti_labels.h main/boards/lcdwiki-es3c35p/
+          python3 .github/opti/patch_v5.py "$f"
+          grep -n "opti_screen" $f
+          test "$(grep -c "opti_screen" $f)" -ge 4
+
+      - name: Start-up hint says "Jarvis" (the wake word built into this firmware)
         shell: bash
         run: |
           f=main/application.cc
-          sed -i 's/message.replace(placeholder, 2, words);/message.replace(placeholder, 2, std::string("Hi OPTI"));/' $f
-          grep -n 'std::string("Hi OPTI")' $f
+          sed -i 's/message.replace(placeholder, 2, words);/message.replace(placeholder, 2, std::string("Jarvis"));/' $f
+          grep -n 'std::string("Jarvis")' $f
 
       - name: Settings (our server, logs on USB)
         shell: bash
@@ -1183,6 +1215,11 @@ jobs:
                       "name": "opti-es3c28p",
                       "sdkconfig_append": [
                           "CONFIG_LV_USE_ARC=y",
+                          "CONFIG_LV_FONT_MONTSERRAT_14=y",
+                          "CONFIG_LV_FONT_MONTSERRAT_20=y",
+                          "CONFIG_LV_FONT_MONTSERRAT_28=y",
+                          "CONFIG_LV_FONT_MONTSERRAT_48=y",
+                          "CONFIG_LV_USE_FLEX=y",
                           "CONFIG_OTA_URL=\"http://13.140.253.169:8003/xiaozhi/ota/\"",
                           "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y"
                       ]
