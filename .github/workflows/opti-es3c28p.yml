@@ -327,7 +327,7 @@ jobs:
                   InitializeTouch();
                   InitializeButtons();
                   InitializeTools();
-                  battery_ = new AdcBatteryMonitor(ADC_UNIT_1, ADC_CHANNEL_8, 200000, 200000, GPIO_NUM_NC);
+                  battery_ = new AdcBatteryMonitor(ADC_UNIT_1, ADC_CHANNEL_8, 242000, 200000, GPIO_NUM_NC)  /* calibrated 12 Dec: 4.22 V read as ~3.8 V with 200k/200k */;
                   GetBacklight()->RestoreBrightness();
               }
 
@@ -1265,8 +1265,20 @@ jobs:
           idf.py merge-bin
           ls -la build/merged-binary.bin
 
+      # app-only update set: flash these at their offsets (NVS / Wi-Fi settings untouched)
+      - name: Update files (keep Wi-Fi)
+        run: |
+          mkdir -p upd
+          cp build/bootloader/bootloader.bin build/partition_table/partition-table.bin upd/
+          cp build/ota_data_initial.bin upd/ 2>/dev/null || true
+          cp build/*.bin upd/ 2>/dev/null || true
+          rm -f upd/merged-binary.bin
+          python3 -c "import json;d=json.load(open('build/flasher_args.json'));open('upd/OFFSETS.txt','w').write(chr(10).join(a+'  '+f.split('/')[-1] for a,f in sorted(d['flash_files'].items(),key=lambda x:int(x[0],16))))"
+          cat upd/OFFSETS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: opti-es3c28p-firmware
-          path: build/merged-binary.bin
+          path: |
+            build/merged-binary.bin
+            upd/
           if-no-files-found: error

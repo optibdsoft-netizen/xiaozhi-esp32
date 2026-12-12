@@ -321,6 +321,12 @@ inline void UpdateBar() {
     int level = 0;
     bool charging = false, discharging = false;
     if (Board::GetInstance().GetBatteryLevel(level, charging, discharging) && level > 0) {
+        // smooth the reading: the ADC jumps a few % between samples
+        static int s_avg = -1;
+        if (s_avg < 0 || abs(level - s_avg) > 25) s_avg = level;
+        else s_avg = (s_avg * 4 + level + 2) / 5;
+        level = s_avg;
+        if (charging) s += LV_SYMBOL_CHARGE " ";
         const char* icon = level > 80 ? LV_SYMBOL_BATTERY_FULL : level > 55 ? LV_SYMBOL_BATTERY_3 : level > 30 ? LV_SYMBOL_BATTERY_2 : level > 12 ? LV_SYMBOL_BATTERY_1 : LV_SYMBOL_BATTERY_EMPTY;
         char b[24];
         snprintf(b, sizeof(b), "%s %d%%", icon, level);
