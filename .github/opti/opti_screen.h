@@ -36,6 +36,7 @@ inline lv_obj_t* g_wave[6] = {};        // listening bars
 inline lv_obj_t* g_card = nullptr;      // full screen card
 inline lv_obj_t* g_hint = nullptr;      // "say yes or no" strip
 inline int g_cardLeft = 0;              // seconds the card stays after the voice ends
+inline int g_cardAge = 0;               // seconds the card has been on screen (hard limit, whatever the state)
 inline int g_hintLeft = 0;
 inline bool g_listening = false, g_speaking = false;
 inline bool g_dimmed = false;
@@ -185,6 +186,7 @@ inline int FindMoney(const char* s, Item* out, int max) {
 inline void HideCard() {
     if (g_card) { lv_obj_clean(g_card); lv_obj_add_flag(g_card, LV_OBJ_FLAG_HIDDEN); }
     g_cardLeft = 0;
+    g_cardAge = 0;
 }
 
 inline void MiniEyes(lv_obj_t* parent, uint32_t c) {
@@ -224,6 +226,7 @@ inline void ShowMoney(Item* it, int n) {
     lv_obj_move_foreground(g_card);
     if (g_bar) lv_obj_move_foreground(g_bar);
     g_cardLeft = 10;
+    g_cardAge = 0;
 }
 
 inline void ShowOrder(long long amount) {
@@ -250,6 +253,7 @@ inline void ShowOrder(long long amount) {
     lv_obj_move_foreground(g_card);
     if (g_bar) lv_obj_move_foreground(g_bar);
     g_cardLeft = 12;
+    g_cardAge = 0;
 }
 
 inline void ShowLowBattery(int level) {
@@ -270,6 +274,7 @@ inline void ShowLowBattery(int level) {
     lv_obj_move_foreground(g_card);
     if (g_bar) lv_obj_move_foreground(g_bar);
     g_cardLeft = 10;
+    g_cardAge = 0;
 }
 
 inline void ShowAsk() {
@@ -355,7 +360,11 @@ inline void TickCb(lv_timer_t*) {
         }
     }
     if (g_tick % 5 != 0) return;   // the rest once a second
-    if (g_cardLeft > 0 && !g_speaking && --g_cardLeft == 0) HideCard();
+    if (g_card && !lv_obj_has_flag(g_card, LV_OBJ_FLAG_HIDDEN)) {
+        // hard limit: never more than 20 s, even if the "speaking" state never ends
+        if (++g_cardAge >= 20) HideCard();
+        else if (g_cardLeft > 0 && !g_speaking && --g_cardLeft == 0) HideCard();
+    }
     if (g_hintLeft > 0 && --g_hintLeft == 0 && g_hint) lv_obj_add_flag(g_hint, LV_OBJ_FLAG_HIDDEN);
     // asleep: very low backlight; awake again: back to the saved level
     auto bl = Board::GetInstance().GetBacklight();
